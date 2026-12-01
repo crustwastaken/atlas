@@ -234,12 +234,7 @@ function selectRoute(i) {
 }
 
 // ---------- planning ----------
-function locateOnce() {
-  return new Promise((resolve, reject) => {
-    if (!('geolocation' in navigator)) return reject(new Error('unsupported'));
-    navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
-  });
-}
+const locateOnce = () => AtlasLocation.getCurrent({ timeout: 20000, maximumAge: 15000 });
 
 function openDirections(place) {
   dir.dest = { name: place.name, lng: place.lng, lat: place.lat };
@@ -263,9 +258,7 @@ function useMyLocation() {
     fetchRoutes();
   }, (err) => {
     if (!dir.body) return;
-    dir.status = err && err.code === 1
-      ? 'Location permission is off. Choose a starting point instead.'
-      : 'Couldn’t get your location. Choose a starting point instead.';
+    dir.status = `${locationErrorText(err && err.code)} Or choose a starting point instead.`;
     renderDirections();
   });
 }

@@ -92,6 +92,16 @@
     return { results: results };
   }
 
+  // ---------- reverse lookup (coordinates -> nearest address) ----------
+  function reverseUrl(base, lat, lon) {
+    var la = Number(lat); var lo = Number(lon);
+    if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
+      throw new GeoError(400, 'bad_point');
+    }
+    var params = new URLSearchParams({ lat: la.toFixed(5), lon: lo.toFixed(5), limit: '1' });
+    return trimBase(base || DEFAULTS.photon) + '/reverse?' + params.toString();
+  }
+
   // ---------- place details ----------
   function placeUrl(base, osm) {
     osm = String(osm || '');
@@ -211,7 +221,7 @@
 
   return {
     DEFAULTS: DEFAULTS, GeoError: GeoError, Cache: Cache, makeQueue: makeQueue,
-    searchUrl: searchUrl, normalizeSearch: normalizeSearch,
+    searchUrl: searchUrl, normalizeSearch: normalizeSearch, reverseUrl: reverseUrl,
     placeUrl: placeUrl, normalizePlace: normalizePlace,
     routeRequest: routeRequest, normalizeRoute: normalizeRoute, decodePolyline6: decodePolyline6,
     upstreamStatus: upstreamStatus, humanise: humanise,

@@ -52,7 +52,7 @@ function resolve(pathname) {
   return null;
 }
 
-const API = { '/api/search': geo.search, '/api/place': geo.place, '/api/route': geo.route };
+const API = { '/api/search': geo.search, '/api/reverse': geo.reverse, '/api/place': geo.place, '/api/route': geo.route };
 
 async function handleApi(handler, url, res) {
   const json = (status, body) => {

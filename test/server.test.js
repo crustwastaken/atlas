@@ -19,6 +19,8 @@ server.listen(0, async () => {
     assert.strictEqual((await fetch(base + '/api/place?osm=X123')).status, 400);
     assert.strictEqual((await fetch(base + '/api/place?osm=N1;drop')).status, 400);
     assert.strictEqual((await fetch(base + '/api/search?q=test', { method: 'POST' })).status, 405);
+    assert.strictEqual((await fetch(base + '/api/reverse?lat=95&lon=0')).status, 400);
+    assert.strictEqual((await fetch(base + '/api/reverse?lat=abc&lon=0')).status, 400);
     assert.strictEqual((await fetch(base + '/api/route?from=0,0&to=1,1&mode=fly')).status, 400);
     assert.strictEqual((await fetch(base + '/api/route?from=999,0&to=1,1&mode=walk')).status, 400);
     assert.strictEqual((await fetch(base + '/api/route?from=abc&to=1,1')).status, 400);

@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Privacy-first map app using OpenStreetMap data",
   "scripts": {
@@ -19,6 +19,7 @@
     "@capacitor-community/text-to-speech": "8.0.2",
     "@capacitor/android": "8.6.3",
     "@capacitor/core": "8.6.3",
+    "@capacitor/geolocation": "8.2.6",
     "maplibre-gl": "4.7.1"
   },
   "devDependencies": {

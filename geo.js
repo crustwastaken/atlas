@@ -44,6 +44,15 @@ async function search(params) {
   return out;
 }
 
+async function reverse(params) {
+  const url = G.reverseUrl(BASE.photon, params.get('lat'), params.get('lon'));
+  const cached = searchCache.get(url);
+  if (cached) return cached;
+  const out = G.normalizeSearch(await getJson(url, 'search'));
+  searchCache.set(url, out);
+  return out;
+}
+
 async function place(params) {
   const osm = String(params.get('osm') || '');
   const url = G.placeUrl(BASE.nominatim, osm);
@@ -67,6 +76,6 @@ async function route(params) {
 }
 
 module.exports = {
-  search, place, route,
+  search, reverse, place, route,
   decodePolyline6: G.decodePolyline6, HttpError: G.GeoError, USER_AGENT,
 };

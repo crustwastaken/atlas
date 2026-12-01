@@ -11,7 +11,7 @@ It comes in two forms from the same code:
 
 - Interactive map with Standard, Bright, Light grey and Night styles, plus light and dark themes.
 - Search with autocomplete, and place cards with address, opening hours, phone, website, cuisine and wheelchair access.
-- Saved places, stored only on your device.
+- Saved places with your own names, such as Home or Work, stored only on your device. Press and hold anywhere on the map to drop a pin and save it.
 - Directions for driving, cycling and walking, with up to three route options and a step list.
 - Live turn-by-turn navigation:
   - an instruction banner and spoken prompts
@@ -87,7 +87,7 @@ Browsers only allow GPS on `https://` pages or on `localhost`. To use the web ve
 | Routing | [Valhalla](https://valhalla.github.io/valhalla/) on the FOSSGIS public server | Fair use, not for heavy or commercial use. Limited to 1 request per second, cached for 5 minutes |
 | Navigation engine | `public/directions.js` | Matches your position to the route, picks the next instruction, speaks the prompts, and reroutes after 3 poor matches in a row (at most every 10 s) |
 | Shared request code | `public/geo-core.js` | Used by both the server proxy (`geo.js`) and the app's direct mode (`public/api.js`) |
-| Android shell | [Capacitor](https://capacitorjs.com) 8.6 | Plugins: `background-geolocation` (GPS with screen off), `text-to-speech`, `keep-awake` |
+| Android shell | [Capacitor](https://capacitorjs.com) 8.6 | Plugins: `geolocation` (Android's fused location for the location button and directions), `background-geolocation` (GPS with screen off during navigation), `text-to-speech`, `keep-awake` |
 
 The server can use self-hosted services via `PHOTON_URL`, `NOMINATIM_URL` and `VALHALLA_URL`. `ATLAS_CONTACT` adds contact details to the User-Agent, which Nominatim asks heavier users to include.
 
@@ -114,6 +114,7 @@ Atlas has no ads, analytics, accounts or telemetry. Nothing is uploaded except t
 - your search text
 - the map centre rounded to about 1 km, used to rank nearby results
 - the OSM ID of each place you open
+- the coordinates of each pin you drop, used to look up its address
 - the exact start and end of each route
 - during guidance, your current position and heading whenever you leave the route and Atlas asks for a new one.
 

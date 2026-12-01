@@ -132,6 +132,7 @@ function initMap() {
   map.on('style.load', addPoiLabelsIfMissing);
 
   map.on('click', (e) => {
+    if (Date.now() - longPressAt < 800) return;
     if (typeof onMapClickForRoutes === 'function' && onMapClickForRoutes(e)) return; // directions.js
     const place = poiAt(e.point);
     if (place) showPlace(place);
@@ -139,6 +140,7 @@ function initMap() {
     closeLayers();
   });
   map.on('mousemove', (e) => { map.getCanvas().style.cursor = poiAt(e.point) ? 'pointer' : ''; });
+  setupLongPress();
 }
 
 // Some OpenFreeMap styles (dark, positron, fiord) draw no place labels. Add a plain label layer
@@ -296,17 +298,49 @@ const isSaved = (place) => saved.some((s) => s.id === place.id);
 function showPlace(place) {
   map.easeTo({ center: [place.lng, place.lat], padding: sheetPadding(), duration: 400 });
 
+  // Save asks for a name first (prefilled, with Home / Work shortcuts); tapping Saved removes it.
   const saveBtn = el('button', { type: 'button', class: 'chip' });
+  const nameRow = el('div', { class: 'name-row', hidden: true });
   const renderSave = () => {
     const on = isSaved(place);
     saveBtn.replaceChildren(icon(on ? 'bookmark' : 'bookmarkOutline'), on ? 'Saved' : 'Save');
     saveBtn.setAttribute('aria-pressed', String(on));
   };
-  saveBtn.addEventListener('click', () => {
-    if (isSaved(place)) saved = saved.filter((s) => s.id !== place.id);
-    else saved.unshift({ id: place.id, osm: place.osm || null, name: place.name, category: place.category, lng: place.lng, lat: place.lat });
+  const commitSave = (name) => {
+    const entry = { id: place.id, osm: place.osm || null, dropped: !!place.dropped, name: (name || '').trim() || sheet.title.textContent || place.name,
+      category: place.category, address: place.address || null, lng: place.lng, lat: place.lat };
+    saved = [entry, ...saved.filter((s) => s.id !== place.id)];
     persistSaved();
+    nameRow.hidden = true;
+    sheet.title.textContent = entry.name;
     renderSave();
+    toast(`Saved as “${entry.name}”`);
+  };
+  const openNameRow = () => {
+    const input = el('input', { type: 'text', class: 'text-input', maxlength: '60', value: sheet.title.textContent || place.name,
+      'aria-label': 'Name for this place', enterkeyhint: 'done' });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') commitSave(input.value); });
+    nameRow.replaceChildren(
+      el('div', { class: 'field-row' }, input,
+        el('button', { type: 'button', class: 'chip primary', onclick: () => commitSave(input.value) }, 'Save')),
+      el('div', { class: 'actions quick-names' },
+        ['Home', 'Work'].map((n) => el('button', { type: 'button', class: 'chip', onclick: () => commitSave(n) }, n)),
+        el('button', { type: 'button', class: 'chip', onclick: () => { nameRow.hidden = true; } }, 'Cancel')),
+    );
+    nameRow.hidden = false;
+    if (sheet.state === 'peek') sheet.set('full');
+    input.focus();
+    input.select();
+  };
+  saveBtn.addEventListener('click', () => {
+    if (isSaved(place)) {
+      saved = saved.filter((s) => s.id !== place.id);
+      persistSaved();
+      renderSave();
+      toast('Removed from Saved');
+    } else {
+      openNameRow();
+    }
   });
   renderSave();
 
@@ -330,11 +364,12 @@ function showPlace(place) {
       }, icon('copy'), 'Copy coordinates'),
       el('a', { class: 'chip', href: osmUrl, target: '_blank', rel: 'noopener noreferrer' }, icon('open'), 'OpenStreetMap'),
     ),
+    nameRow,
     details,
   );
 
   const token = {};
-  const renderDetails = (info, message, retry) => {
+  const renderDetails = (info, message, retry, source) => {
     if (placeToken !== token) return; // another place was opened meanwhile
     const rows = [['Type', place.category]];
     if (info) {
@@ -351,11 +386,29 @@ function showPlace(place) {
       el('dl', { class: 'facts' }, rows.map(([k, v]) => [el('dt', null, k), el('dd', null, v)])),
       message ? el('p', { class: 'muted' }, message, retry
         ? el('button', { type: 'button', class: 'link-btn', onclick: retry }, 'Try again') : null) : null,
-      info ? el('p', { class: 'muted small' }, 'Details from OpenStreetMap contributors, via Nominatim. They may be out of date.') : null,
+      info ? el('p', { class: 'muted small' }, source || 'Details from OpenStreetMap contributors, via Nominatim. They may be out of date.') : null,
     ].filter(Boolean));
   };
 
+  // Dropped pins: look up the nearest address for the title and details.
+  const loadAddress = () => {
+    renderDetails(null, 'Looking up the address…');
+    AtlasAPI.reverse({ lat: place.lat, lon: place.lng })
+      .then((data) => {
+        if (placeToken !== token) return;
+        const r = (data.results || [])[0];
+        if (!r) return renderDetails(null, 'No address found nearby.');
+        place.address = [r.name, r.address].filter(Boolean).join(', ');
+        if (!isSaved(place)) sheet.title.textContent = r.name;
+        subtitle.textContent = ['Dropped pin', r.address].filter(Boolean).join(' · ');
+        renderDetails({ address: [r.name, r.address].filter(Boolean).join(', ') },
+          null, null, 'Nearest address from OpenStreetMap, via Photon. It may not be exact.');
+      })
+      .catch(() => renderDetails(null, 'Couldn’t look up the address. ', loadAddress));
+  };
+
   const load = () => {
+    if (place.dropped) return loadAddress();
     if (!place.osm) return renderDetails(null, 'No further details for this place.');
     renderDetails(null, 'Loading details…');
     AtlasAPI.place(place.osm)
@@ -376,8 +429,46 @@ function showPlace(place) {
   sheet.open('place', place.name, content, 'peek', () => { placeToken = null; clearPin(); search.setLabel(null); });
   placeToken = token;
   setPin(place);
+  // A saved place keeps the name the user gave it.
+  const savedEntry = saved.find((s) => s.id === place.id);
+  if (savedEntry) sheet.title.textContent = savedEntry.name;
   load();
 }
+
+// Long-press (or right-click) anywhere on the map drops a pin there.
+function dropPin(lngLat) {
+  if (document.body.dataset.nav) return;
+  if (navigator.vibrate) navigator.vibrate(25);
+  const lng = lngLat.lng; const lat = lngLat.lat;
+  showPlace({ id: `${lng.toFixed(6)},${lat.toFixed(6)}`, osm: null, dropped: true,
+    name: 'Dropped pin', category: 'Dropped pin', lng, lat });
+}
+
+function setupLongPress() {
+  const HOLD_MS = 500;
+  let timer = null; let start = null;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  map.on('touchstart', (e) => {
+    cancel();
+    if (!e.originalEvent.touches || e.originalEvent.touches.length !== 1) return;
+    start = e.point;
+    const lngLat = e.lngLat;
+    timer = setTimeout(() => { timer = null; longPressAt = Date.now(); dropPin(lngLat); }, HOLD_MS);
+  });
+  map.on('touchmove', (e) => {
+    if (timer && start && Math.hypot(e.point.x - start.x, e.point.y - start.y) > 10) cancel();
+  });
+  map.on('touchend', cancel);
+  map.on('touchcancel', cancel);
+  map.on('movestart', (e) => { if (e.originalEvent) cancel(); });
+  // Mouse right-click; also fired by some browsers on long-press, so skip if the touch timer already ran.
+  map.on('contextmenu', (e) => {
+    if (Date.now() - longPressAt < 1500) return;
+    longPressAt = Date.now();
+    dropPin(e.lngLat);
+  });
+}
+let longPressAt = 0; // the tap that ends a long-press must not close the new card
 
 let placeToken = null;
 const WHEELCHAIR = {
@@ -419,14 +510,15 @@ function showSaved() {
   const list = el('ul', { class: 'list' });
   const render = () => {
     if (!saved.length) {
-      list.replaceChildren(el('li', { class: 'empty' }, 'No saved places yet. Tap a place on the map, then Save.'));
+      list.replaceChildren(el('li', { class: 'empty' },
+        'No saved places yet. Tap a place and choose Save, or press and hold anywhere on the map (like your home) to drop a pin and save it.'));
       return;
     }
     list.replaceChildren(...saved.map((p) => el('li', null,
       el('button', {
         type: 'button',
-        onclick: () => { map.jumpTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 16) }); showPlace(p); },
-      }, el('strong', null, p.name), el('small', null, p.category)),
+        onclick: () => { map.jumpTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 16) }); showPlace({ ...p }); },
+      }, el('strong', null, p.name), el('small', null, [p.dropped ? null : p.category, p.address].filter(Boolean).join(' · ') || p.category)),
       el('button', {
         type: 'button', class: 'icon-btn', 'aria-label': `Remove ${p.name}`,
         onclick: () => { saved = saved.filter((s) => s.id !== p.id); persistSaved(); render(); },
@@ -464,7 +556,7 @@ function privacySection() {
     el('p', null, 'Atlas has no ads, analytics, accounts or tracking.'),
     el('p', null, 'Map images come straight from OpenFreeMap (tiles.openfreemap.org), which sees your IP address and which areas of the map you view.'),
     el('p', null, `Searches, place details and directions go ${route} to Photon (photon.komoot.io), Nominatim (nominatim.openstreetmap.org) and Valhalla (valhalla1.openstreetmap.de). ${ipNote}`),
-    el('p', null, 'They see your search text, the map centre rounded to about 1 km, the places you open, and the exact start and end of each route. During guidance, Valhalla also sees your position whenever you leave the route and Atlas asks for a new one.'),
+    el('p', null, 'They see your search text, the map centre rounded to about 1 km, the places you open, the spot where you drop a pin (to find its address), and the exact start and end of each route. During guidance, Valhalla also sees your position whenever you leave the route and Atlas asks for a new one.'),
     el('p', null, AtlasAPI.native
       ? 'Location is only used when you tap the location button, ask for directions, or navigate. During navigation Atlas keeps using GPS in the background and shows a notification while it does. Atlas never stores your location or keeps a history.'
       : 'Location is only used when you tap the location button, ask for directions, or navigate. Atlas never stores it or keeps a history.'),
@@ -696,40 +788,50 @@ document.addEventListener('keydown', (e) => {
 
 // ---------- location ----------
 function setupLocation() {
-  if (!('geolocation' in navigator)) return;
+  if (!AtlasLocation.available()) return;
   const btn = $('#locate');
   btn.hidden = false;
 
-  let watchId = null;
+  let stopWatch = null;
   let marker = null;
   let centredOnce = false;
+  let warnedApprox = false;
 
   function stop() {
-    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-    watchId = null;
+    if (stopWatch) stopWatch();
+    stopWatch = null;
     if (marker) { marker.remove(); marker = null; }
     btn.setAttribute('aria-pressed', 'false');
   }
 
   btn.addEventListener('click', () => {
-    if (watchId !== null) return stop();
+    if (stopWatch) return stop();
     btn.setAttribute('aria-pressed', 'true');
     centredOnce = false;
-    // The browser asks for permission the first time this runs.
-    watchId = navigator.geolocation.watchPosition((pos) => {
+    warnedApprox = false;
+    toast('Finding your location…', null, 2500);
+    // Android asks for permission the first time this runs.
+    stopWatch = AtlasLocation.watch((pos) => {
       const lngLat = [pos.coords.longitude, pos.coords.latitude];
+      const acc = pos.coords.accuracy;
       if (!marker) marker = new maplibregl.Marker({ element: el('div', { class: 'me' }) }).setLngLat(lngLat).addTo(map);
       else marker.setLngLat(lngLat);
+      marker.getElement().classList.toggle('approx', acc > 100);
       if (!centredOnce) {
         centredOnce = true;
-        map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), 15) });
+        toastEl.hidden = true;
+        map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), acc > 500 ? 13 : 16) });
+      }
+      if (acc > 100 && !warnedApprox) {
+        warnedApprox = true;
+        toast(`Approximate location (±${Math.round(acc)} m)`,
+          'It sharpens as GPS gets a fix. If it stays approximate, check that “Use precise location” is on for Atlas.', 6000);
       }
     }, (err) => {
+      if (err.code === 3) { toast('Still looking for you…', locationErrorText(3), 4000); return; } // keep waiting
       stop();
-      toast('Location unavailable', err.code === err.PERMISSION_DENIED
-        ? 'Permission was denied. The map works without it.'
-        : 'Your device could not provide a location.', 5000);
-    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+      toast('Location unavailable', locationErrorText(err.code), 7000);
+    });
   });
 }
 

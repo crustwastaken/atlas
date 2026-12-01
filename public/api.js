@@ -79,6 +79,17 @@ const AtlasAPI = (() => {
     return out;
   }
 
+  async function reverse({ lat, lon }, signal) {
+    const c = connection();
+    if (c.proxy) return viaProxy(c.base, 'reverse', { lat, lon }, signal);
+    const url = G.reverseUrl(G.DEFAULTS.photon, lat, lon);
+    const hit = searchCache.get(url);
+    if (hit) return hit;
+    const out = G.normalizeSearch(await direct(url, 'search', signal));
+    searchCache.set(url, out);
+    return out;
+  }
+
   async function place(osm, signal) {
     const c = connection();
     if (c.proxy) return viaProxy(c.base, 'place', { osm }, signal);
@@ -106,5 +117,67 @@ const AtlasAPI = (() => {
     return out;
   }
 
-  return { native, connection, search, place, route };
+  return { native, connection, search, reverse, place, route };
 })();
+
+// Location: Android's fused location service in the app (@capacitor/geolocation), the browser's
+// Geolocation API elsewhere. The WebView's built-in geolocation is slow or fails on many phones.
+// Errors are normalised to { code }: 1 = permission denied, 'off' = location services off,
+// 3 = timed out, 2 = anything else.
+const AtlasLocation = (() => {
+  const cap = window.Capacitor;
+  const Geo = AtlasAPI.native && cap && cap.registerPlugin ? cap.registerPlugin('Geolocation') : null;
+
+  function errCode(e) {
+    const text = `${(e && e.code) || ''} ${(e && e.message) || ''}`;
+    if (/GLOC-0003|denied/i.test(text)) return 1;
+    if (/GLOC-000[79]|not enabled|disabled/i.test(text)) return 'off';
+    if (/GLOC-0010|time/i.test(text)) return 3;
+    if (e && typeof e.code === 'number') return e.code === 3 ? 3 : e.code;
+    return 2;
+  }
+
+  return {
+    available: () => !!Geo || 'geolocation' in navigator,
+    native: !!Geo,
+
+    getCurrent({ timeout = 20000, maximumAge = 10000 } = {}) {
+      if (Geo) {
+        return Geo.getCurrentPosition({ enableHighAccuracy: true, timeout, maximumAge })
+          .catch((e) => { throw { code: errCode(e) }; });
+      }
+      return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) return reject({ code: 2 });
+        navigator.geolocation.getCurrentPosition(resolve, (e) => reject({ code: errCode(e) }),
+          { enableHighAccuracy: true, timeout, maximumAge });
+      });
+    },
+
+    // Returns a stop() function.
+    watch(onPos, onErr) {
+      if (Geo) {
+        let id = null; let stopped = false;
+        Geo.watchPosition({ enableHighAccuracy: true, timeout: 30000, maximumAge: 3000, interval: 1000, minimumUpdateInterval: 500 },
+          (pos, err) => {
+            if (stopped) return;
+            if (err) onErr({ code: errCode(err) });
+            else if (pos) onPos(pos);
+          })
+          .then((cid) => { id = cid; if (stopped) Geo.clearWatch({ id }).catch(() => {}); },
+            (e) => onErr({ code: errCode(e) }));
+        return () => { stopped = true; if (id) Geo.clearWatch({ id }).catch(() => {}); };
+      }
+      const wid = navigator.geolocation.watchPosition(onPos, (e) => onErr({ code: errCode(e) }),
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 });
+      return () => navigator.geolocation.clearWatch(wid);
+    },
+  };
+})();
+
+// User-facing text for a location error from AtlasLocation.
+function locationErrorText(code) {
+  if (code === 1) return 'Location permission is off for Atlas. You can turn it on in Android Settings → Apps → Atlas → Permissions.';
+  if (code === 'off') return 'Location is switched off. Turn on Location in your phone’s quick settings.';
+  if (code === 3) return 'Still waiting for GPS. Try near a window or outdoors.';
+  return 'Your device couldn’t provide a location.';
+}
