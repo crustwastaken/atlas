@@ -125,6 +125,10 @@ body[data-sheet="full"] .locate-fab { opacity: 0; pointer-events: none; }
 .sheet-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 24px; touch-action: pan-y; }
 
 .muted { color: var(--muted); }
+.check-results { margin-top: 10px; display: grid; gap: 6px; }
+.check-line { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
+.check-line span { color: var(--muted); }
+.check-line strong { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
 .field-row { display: flex; gap: 8px; align-items: center; }
 .text-input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px;
   background: var(--surface-2); color: var(--text); font: inherit; }

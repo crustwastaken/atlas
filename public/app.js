@@ -565,6 +565,44 @@ function privacySection() {
   );
 }
 
+// App only: shows what Android reports and tries a quick and a precise fix. Nothing is sent anywhere.
+function locationCheckSection() {
+  const out = el('div', { class: 'check-results' });
+  const line = (label, value) => out.append(el('div', { class: 'check-line' }, el('span', null, label), el('strong', null, value)));
+  const run = async () => {
+    out.replaceChildren(el('p', { class: 'muted' }, 'Checking…'));
+    const d = await AtlasLocation.diagnostics();
+    out.replaceChildren();
+    if (d && !d.error) {
+      const yn = (v) => (v ? 'Yes' : 'No');
+      line('Google Play services', yn(d.playServices));
+      line('Precise permission', yn(d.finePermission));
+      line('Approximate permission', yn(d.coarsePermission));
+      line('Location switched on', yn(d.locationOn));
+      line('GPS provider', yn(d.gpsProvider));
+      line('Network (Wi-Fi/mast) provider', yn(d.networkProvider));
+      line('Android version (API)', String(d.android));
+    } else if (d && d.error) {
+      line('Diagnostics', d.error);
+    }
+    for (const [label, precise] of [['Quick fix (Wi-Fi/masts)', false], ['Precise fix (GPS)', true]]) {
+      const t0 = Date.now();
+      try {
+        const p = await AtlasLocation.getCurrent({ precise, timeout: precise ? 20000 : 10000, maximumAge: precise ? 0 : 120000 });
+        line(label, `±${Math.round(p.coords.accuracy)} m in ${((Date.now() - t0) / 1000).toFixed(1)} s (${p.source || 'browser'})`);
+      } catch (e) {
+        line(label, `Failed: ${e.detail || e.code}`);
+      }
+    }
+  };
+  return el('div', { class: 'section' },
+    el('h3', null, 'Location check'),
+    el('p', { class: 'muted small' }, 'If Atlas can’t find you, run this and send the results. It only checks your phone. Nothing is sent anywhere.'),
+    el('button', { type: 'button', class: 'chip', onclick: run }, 'Run location check'),
+    out,
+  );
+}
+
 // App only: talk to the OSM services directly, or through the user's own Atlas server.
 function connectionSection() {
   const input = el('input', {
@@ -605,6 +643,7 @@ function showSettings() {
       radioGroup(UNITS, prefs.units, (u) => { prefs.units = u; savePrefs(); }),
     ),
     AtlasAPI.native ? connectionSection() : null,
+    AtlasLocation.native ? locationCheckSection() : null,
     privacySection(),
     el('div', { class: 'section' },
       el('h3', null, 'Your data'),

@@ -87,7 +87,8 @@ Browsers only allow GPS on `https://` pages or on `localhost`. To use the web ve
 | Routing | [Valhalla](https://valhalla.github.io/valhalla/) on the FOSSGIS public server | Fair use, not for heavy or commercial use. Limited to 1 request per second, cached for 5 minutes |
 | Navigation engine | `public/directions.js` | Matches your position to the route, picks the next instruction, speaks the prompts, and reroutes after 3 poor matches in a row (at most every 10 s) |
 | Shared request code | `public/geo-core.js` | Used by both the server proxy (`geo.js`) and the app's direct mode (`public/api.js`) |
-| Android shell | [Capacitor](https://capacitorjs.com) 8.6 | Plugins: `geolocation` (Android's fused location for the location button and directions), `background-geolocation` (GPS with screen off during navigation), `text-to-speech`, `keep-awake` |
+| Android shell | [Capacitor](https://capacitorjs.com) 8.6 | Plugins: `background-geolocation` (GPS with screen off during navigation), `text-to-speech`, `keep-awake` |
+| Location | `android/.../AtlasLocationPlugin.java`, Atlas's own native plugin | Last known position, then Google Play services fused location (Wi-Fi, masts, GPS), then Android's network/GPS providers. Settings → Location check shows what the phone reports |
 
 The server can use self-hosted services via `PHOTON_URL`, `NOMINATIM_URL` and `VALHALLA_URL`. `ATLAS_CONTACT` adds contact details to the User-Agent, which Nominatim asks heavier users to include.
 
