@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "Privacy-first map app using OpenStreetMap data",
   "scripts": {

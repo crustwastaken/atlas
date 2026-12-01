@@ -128,56 +128,103 @@ const AtlasLocation = (() => {
   const cap = window.Capacitor;
   const Geo = AtlasAPI.native && cap && cap.registerPlugin ? cap.registerPlugin('Geolocation') : null;
 
-  function errCode(e) {
-    const text = `${(e && e.code) || ''} ${(e && e.message) || ''}`;
-    if (/GLOC-0003|denied/i.test(text)) return 1;
-    if (/GLOC-000[79]|not enabled|disabled/i.test(text)) return 'off';
-    if (/GLOC-0010|time/i.test(text)) return 3;
-    if (e && typeof e.code === 'number') return e.code === 3 ? 3 : e.code;
-    return 2;
+  // Normalised error, keeping the raw code/message so the UI can show it for diagnosis.
+  function toError(e) {
+    const raw = `${(e && e.code) || ''} ${(e && e.message) || ''}`.trim();
+    let code = 2;
+    if (/GLOC-0003|denied/i.test(raw) || (e && e.code === 1)) code = 1;
+    else if (/GLOC-000[79]|not enabled|disabled/i.test(raw)) code = 'off';
+    else if (/GLOC-0010|timed? ?out|timeout/i.test(raw) || (e && e.code === 3)) code = 3;
+    return { code, detail: raw.slice(0, 120) };
   }
 
-  return {
-    available: () => !!Geo || 'geolocation' in navigator,
-    native: !!Geo,
+  // One position. `precise: false` lets Android answer from Wi-Fi / mobile masts or its last
+  // known position, which works indoors and is usually instant (as Google Maps does first).
+  function getCurrent({ precise = true, timeout = 20000, maximumAge = 10000 } = {}) {
+    if (Geo) {
+      return Geo.getCurrentPosition({ enableHighAccuracy: precise, timeout, maximumAge })
+        .catch((e) => { throw toError(e); });
+    }
+    return new Promise((resolve, reject) => {
+      if (!('geolocation' in navigator)) return reject({ code: 2, detail: 'no geolocation' });
+      navigator.geolocation.getCurrentPosition(resolve, (e) => reject(toError(e)),
+        { enableHighAccuracy: precise, timeout, maximumAge });
+    });
+  }
 
-    getCurrent({ timeout = 20000, maximumAge = 10000 } = {}) {
-      if (Geo) {
-        return Geo.getCurrentPosition({ enableHighAccuracy: true, timeout, maximumAge })
-          .catch((e) => { throw { code: errCode(e) }; });
-      }
-      return new Promise((resolve, reject) => {
-        if (!('geolocation' in navigator)) return reject({ code: 2 });
-        navigator.geolocation.getCurrentPosition(resolve, (e) => reject({ code: errCode(e) }),
-          { enableHighAccuracy: true, timeout, maximumAge });
-      });
-    },
+  // Quick-then-precise: a fast approximate fix first, then a precise one if it comes in time.
+  // Resolves with the first fix it gets; rejects only if both attempts fail.
+  async function getBest({ timeout = 20000 } = {}) {
+    try {
+      return await getCurrent({ precise: false, timeout: Math.min(10000, timeout), maximumAge: 2 * 60 * 1000 });
+    } catch (quickErr) {
+      if (quickErr.code === 1 || quickErr.code === 'off') throw quickErr;
+      return getCurrent({ precise: true, timeout, maximumAge: 30000 });
+    }
+  }
 
-    // Returns a stop() function.
-    watch(onPos, onErr) {
+  // Continuous updates. Shows a quick approximate fix first, then keeps a precise watch running.
+  // GPS timeouts indoors are reported (code 3) but never stop the watch; it is restarted instead.
+  // Returns a stop() function.
+  function watch(onPos, onErr) {
+    let stopped = false;
+    let gotFix = false;
+    let id = null;
+    let restartTimer = null;
+    const deliver = (pos) => { if (!stopped) { gotFix = true; onPos(pos); } };
+    const fail = (err) => {
+      if (stopped) return;
+      if (err.code === 3 && gotFix) return; // already showing a position; keep refining quietly
+      onErr(err);
+    };
+
+    // The quick fix is only used if nothing better has arrived yet.
+    getCurrent({ precise: false, timeout: 10000, maximumAge: 2 * 60 * 1000 }).then((pos) => { if (!gotFix) deliver(pos); }, (e) => {
+      if (e.code === 1 || e.code === 'off') fail(e);
+    });
+
+    const start = () => {
+      if (stopped) return;
       if (Geo) {
-        let id = null; let stopped = false;
-        Geo.watchPosition({ enableHighAccuracy: true, timeout: 30000, maximumAge: 3000, interval: 1000, minimumUpdateInterval: 500 },
+        Geo.watchPosition({ enableHighAccuracy: true, timeout: 60000, maximumAge: 5000, interval: 2000, minimumUpdateInterval: 1000 },
           (pos, err) => {
             if (stopped) return;
-            if (err) onErr({ code: errCode(err) });
-            else if (pos) onPos(pos);
+            if (pos) return deliver(pos);
+            if (!err) return;
+            const e = toError(err);
+            fail(e);
+            if (e.code === 3 || e.code === 2) { // the watch may have ended: start a fresh one shortly
+              if (id) Geo.clearWatch({ id }).catch(() => {});
+              id = null;
+              clearTimeout(restartTimer);
+              restartTimer = setTimeout(start, 3000);
+            }
           })
           .then((cid) => { id = cid; if (stopped) Geo.clearWatch({ id }).catch(() => {}); },
-            (e) => onErr({ code: errCode(e) }));
-        return () => { stopped = true; if (id) Geo.clearWatch({ id }).catch(() => {}); };
+            (e) => fail(toError(e)));
+      } else {
+        id = navigator.geolocation.watchPosition(deliver, (e) => fail(toError(e)),
+          { enableHighAccuracy: true, maximumAge: 5000, timeout: 60000 });
       }
-      const wid = navigator.geolocation.watchPosition(onPos, (e) => onErr({ code: errCode(e) }),
-        { enableHighAccuracy: true, maximumAge: 3000, timeout: 30000 });
-      return () => navigator.geolocation.clearWatch(wid);
-    },
-  };
+    };
+    start();
+
+    return () => {
+      stopped = true;
+      clearTimeout(restartTimer);
+      if (id === null) return;
+      if (Geo) Geo.clearWatch({ id }).catch(() => {});
+      else navigator.geolocation.clearWatch(id);
+    };
+  }
+
+  return { available: () => !!Geo || 'geolocation' in navigator, native: !!Geo, getCurrent, getBest, watch };
 })();
 
 // User-facing text for a location error from AtlasLocation.
 function locationErrorText(code) {
   if (code === 1) return 'Location permission is off for Atlas. You can turn it on in Android Settings → Apps → Atlas → Permissions.';
   if (code === 'off') return 'Location is switched off. Turn on Location in your phone’s quick settings.';
-  if (code === 3) return 'Still waiting for GPS. Try near a window or outdoors.';
+  if (code === 3) return 'Android hasn’t provided a position yet. Check that Location is on and, for indoor use, that Wi-Fi scanning (Location → Location services) is on.';
   return 'Your device couldn’t provide a location.';
 }

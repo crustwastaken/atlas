@@ -796,6 +796,7 @@ function setupLocation() {
   let marker = null;
   let centredOnce = false;
   let warnedApprox = false;
+  let warnedSlow = false;
 
   function stop() {
     if (stopWatch) stopWatch();
@@ -809,6 +810,7 @@ function setupLocation() {
     btn.setAttribute('aria-pressed', 'true');
     centredOnce = false;
     warnedApprox = false;
+    warnedSlow = false;
     toast('Finding your location…', null, 2500);
     // Android asks for permission the first time this runs.
     stopWatch = AtlasLocation.watch((pos) => {
@@ -825,12 +827,16 @@ function setupLocation() {
       if (acc > 100 && !warnedApprox) {
         warnedApprox = true;
         toast(`Approximate location (±${Math.round(acc)} m)`,
-          'It sharpens as GPS gets a fix. If it stays approximate, check that “Use precise location” is on for Atlas.', 6000);
+          'Based on Wi-Fi and mobile masts. It sharpens when GPS gets a fix, usually outdoors.', 5000);
       }
     }, (err) => {
-      if (err.code === 3) { toast('Still looking for you…', locationErrorText(3), 4000); return; } // keep waiting
+      const detail = err.detail ? ` (${err.detail})` : '';
+      if (err.code === 3) { // keep waiting; the watch restarts itself
+        if (!warnedSlow) { warnedSlow = true; toast('Still looking for you…', locationErrorText(3) + detail, 8000); }
+        return;
+      }
       stop();
-      toast('Location unavailable', locationErrorText(err.code), 7000);
+      toast('Location unavailable', locationErrorText(err.code) + detail, 9000);
     });
   });
 }

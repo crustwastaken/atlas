@@ -234,7 +234,7 @@ function selectRoute(i) {
 }
 
 // ---------- planning ----------
-const locateOnce = () => AtlasLocation.getCurrent({ timeout: 20000, maximumAge: 15000 });
+const locateOnce = () => AtlasLocation.getBest({ timeout: 20000 });
 
 function openDirections(place) {
   dir.dest = { name: place.name, lng: place.lng, lat: place.lat };
@@ -258,7 +258,7 @@ function useMyLocation() {
     fetchRoutes();
   }, (err) => {
     if (!dir.body) return;
-    dir.status = `${locationErrorText(err && err.code)} Or choose a starting point instead.`;
+    dir.status = `${locationErrorText(err && err.code)} Or choose a starting point instead.${err && err.detail ? ` (${err.detail})` : ''}`;
     renderDirections();
   });
 }
