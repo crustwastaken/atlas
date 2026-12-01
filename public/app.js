@@ -1,0 +1,745 @@
+// Atlas — Phase 2: map shell with search bar, layers, bottom navigation, place cards and saved places.
+// Location is requested only when the user taps the locate button, stays on the device, and is never stored.
+// Saved places and preferences live only in this browser's localStorage.
+'use strict';
+
+const STYLE_BASE = 'https://tiles.openfreemap.org/styles/';
+const LAYERS = {
+  standard: { label: 'Standard', hint: 'Follows light/dark theme', light: 'liberty', dark: 'dark' },
+  bright: { label: 'Bright', hint: 'Detailed, colourful', light: 'bright', dark: 'bright' },
+  positron: { label: 'Light grey', hint: 'Low-contrast background', light: 'positron', dark: 'positron' },
+  fiord: { label: 'Night', hint: 'Dark blue', light: 'fiord', dark: 'fiord' },
+};
+const THEMES = { system: 'Match device', light: 'Light', dark: 'Dark' };
+const PREFS_KEY = 'atlas.prefs.v1';
+const SAVED_KEY = 'atlas.saved.v1';
+
+const $ = (sel) => document.querySelector(sel);
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+const wideQuery = window.matchMedia('(min-width: 768px)');
+
+// ---------- storage (best effort; the app works without it) ----------
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode etc. */ }
+  },
+  remove(key) { try { localStorage.removeItem(key); } catch { /* ignore */ } },
+};
+const UNITS = { km: 'Kilometres', mi: 'Miles' };
+const defaultUnits = /^en-(US|GB|LR)$|^my\b/.test(navigator.language || '') ? 'mi' : 'km';
+const prefs = Object.assign({ theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '' },
+  store.get(PREFS_KEY, {}));
+if (!LAYERS[prefs.layer]) prefs.layer = 'standard';
+if (!THEMES[prefs.theme]) prefs.theme = 'system';
+if (!UNITS[prefs.units]) prefs.units = defaultUnits;
+let saved = store.get(SAVED_KEY, []);
+if (!Array.isArray(saved)) saved = [];
+const savePrefs = () => store.set(PREFS_KEY, prefs);
+const persistSaved = () => store.set(SAVED_KEY, saved);
+
+// ---------- small DOM helpers ----------
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) node.append(c);
+  return node;
+}
+const ICONS = {
+  bookmark: 'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2Z',
+  bookmarkOutline: 'M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2Zm0 15-5-2.18L7 18V5h10v13Z',
+  copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1Zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2Zm0 16H8V7h11v14Z',
+  open: 'M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7ZM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7Z',
+  directions: 'M21.71 11.29l-9-9a1 1 0 0 0-1.41 0l-9 9a1 1 0 0 0 0 1.41l9 9a1 1 0 0 0 1.41 0l9-9a1 1 0 0 0 0-1.41ZM14 14.5V12h-4v3H8v-4c0-.55.45-1 1-1h5V7.5l3.5 3.5-3.5 3.5Z',
+  arrow: 'M12 3 5 10h4.5v11h5V10H19l-7-7Z',
+  flag: 'M14.4 6 14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6Z',
+  roundabout: 'M12 4a8 8 0 1 0 8 8h-2a6 6 0 1 1-6-6v3l4-4-4-4v3Z',
+  volume: 'M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02ZM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77Z',
+  volumeOff: 'M16.5 12A4.5 4.5 0 0 0 14 7.97v2.21l2.45 2.45c.03-.2.05-.41.05-.63Zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.8 8.8 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71ZM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3ZM12 4 9.91 6.09 12 8.18V4Z',
+  pin: 'M15 0C6.7 0 0 6.5 0 14.6 0 25.5 15 40 15 40s15-14.5 15-25.4C30 6.5 23.3 0 15 0Zm0 20a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11Z',
+};
+function icon(name, viewBox = '0 0 24 24') {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', viewBox);
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
+// ---------- toast ----------
+const toastEl = $('#toast');
+let toastTimer = null;
+function toast(title, text, ms = 3500) {
+  toastEl.replaceChildren(...[el('strong', null, title), text ? el('span', null, text) : null].filter(Boolean));
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms);
+}
+
+// ---------- theme ----------
+const isDark = () => prefs.theme === 'dark' || (prefs.theme === 'system' && darkQuery.matches);
+function applyTheme() {
+  if (prefs.theme === 'system') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', prefs.theme);
+  $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#1c1c1e' : '#ffffff');
+  updateMapStyle();
+}
+const styleUrl = () => STYLE_BASE + LAYERS[prefs.layer][isDark() ? 'dark' : 'light'];
+
+// ---------- map ----------
+let map = null;
+let appliedStyle = null;
+let styleFailed = false;
+
+function updateMapStyle() {
+  if (!map) return;
+  const url = styleUrl();
+  if (url === appliedStyle) return;
+  appliedStyle = url;
+  styleFailed = false;
+  map.setStyle(url, { diff: false });
+}
+
+function initMap() {
+  appliedStyle = styleUrl();
+  map = new maplibregl.Map({
+    container: 'map',
+    style: appliedStyle,
+    // Neutral default view; no IP geolocation lookup.
+    center: [-0.1276, 51.5072],
+    zoom: 12,
+    attributionControl: { compact: true },
+  });
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: false }), 'top-right');
+  map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
+
+  map.on('error', (e) => {
+    if (styleFailed || map.isStyleLoaded()) return;
+    styleFailed = true;
+    toast('Map data unavailable', 'Could not reach tiles.openfreemap.org.', 6000);
+    console.warn(e && e.error);
+  });
+
+  map.on('style.load', addPoiLabelsIfMissing);
+
+  map.on('click', (e) => {
+    if (typeof onMapClickForRoutes === 'function' && onMapClickForRoutes(e)) return; // directions.js
+    const place = poiAt(e.point);
+    if (place) showPlace(place);
+    else if (sheet.panel === 'place') sheet.close();
+    closeLayers();
+  });
+  map.on('mousemove', (e) => { map.getCanvas().style.cursor = poiAt(e.point) ? 'pointer' : ''; });
+}
+
+// Some OpenFreeMap styles (dark, positron, fiord) draw no place labels. Add a plain label layer
+// from the same vector tiles so places are visible and tappable in every style.
+function addPoiLabelsIfMissing() {
+  const layers = map.getStyle().layers;
+  if (layers.some((l) => l['source-layer'] === 'poi' && l.type === 'symbol')) return;
+  const sourceId = Object.keys(map.getStyle().sources).find((id) => id === 'openmaptiles') ||
+    (layers.find((l) => l['source-layer']) || {}).source;
+  const fontLayer = layers.find((l) => l.type === 'symbol' && l.layout && Array.isArray(l.layout['text-font']));
+  if (!sourceId || !fontLayer) return;
+  const dark = prefs.layer === 'fiord' || (prefs.layer === 'standard' && isDark());
+  map.addLayer({
+    id: 'atlas-poi-labels',
+    type: 'symbol',
+    source: sourceId,
+    'source-layer': 'poi',
+    minzoom: 14,
+    filter: ['all', ['has', 'name'], ['<=', ['coalesce', ['get', 'rank'], 99], 30]],
+    layout: {
+      'text-field': ['coalesce', ['get', 'name:latin'], ['get', 'name']],
+      'text-font': fontLayer.layout['text-font'],
+      'text-size': 12,
+      'text-max-width': 8,
+      'text-padding': 4,
+    },
+    paint: {
+      'text-color': dark ? '#c7c7cc' : '#4a4a4f',
+      'text-halo-color': dark ? '#111114' : '#ffffff',
+      'text-halo-width': 1.2,
+    },
+  });
+}
+
+// Points of interest come from the OpenMapTiles "poi" layer that is already on screen.
+function poiAt(point) {
+  const box = [[point.x - 10, point.y - 10], [point.x + 10, point.y + 10]];
+  const f = map.queryRenderedFeatures(box).find((x) =>
+    x.sourceLayer === 'poi' && x.geometry.type === 'Point' && x.properties.name);
+  if (!f) return null;
+  const [lng, lat] = f.geometry.coordinates;
+  const p = f.properties;
+  return {
+    id: `${lng.toFixed(6)},${lat.toFixed(6)}`,
+    osm: osmFromTileId(f.id),
+    name: p['name:latin'] || p.name,
+    category: humanise(p.subclass || p.class || 'Place'),
+    lng, lat,
+  };
+}
+// OpenFreeMap tiles encode the OSM element as id * 10 + (1 node | 2 way | 3 relation).
+function osmFromTileId(id) {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const type = { 1: 'N', 2: 'W', 3: 'R' }[id % 10];
+  return type ? type + Math.floor(id / 10) : null;
+}
+const humanise = (s) => String(s).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+
+// ---------- selected-place pin ----------
+let pin = null;
+function setPin(place) {
+  clearPin();
+  const node = el('div', { class: 'pin' }, icon('pin', '0 0 30 40'));
+  pin = new maplibregl.Marker({ element: node, anchor: 'bottom' }).setLngLat([place.lng, place.lat]).addTo(map);
+}
+function clearPin() { if (pin) { pin.remove(); pin = null; } }
+
+// ---------- bottom sheet ----------
+const sheet = {
+  node: $('#sheet'), body: $('#sheet-body'), title: $('#sheet-title'),
+  state: 'closed', panel: null, onClose: null,
+
+  open(panel, title, content, state, onClose) {
+    if (this.onClose) { const f = this.onClose; this.onClose = null; f(); }
+    this.panel = panel;
+    this.onClose = onClose || null;
+    this.title.textContent = title;
+    this.body.replaceChildren(content);
+    this.body.scrollTop = 0;
+    this.set(state);
+  },
+  set(state) {
+    this.state = state;
+    this.node.dataset.state = state;
+    this.node.style.transform = '';
+    this.node.setAttribute('aria-hidden', String(state === 'closed'));
+    document.body.dataset.sheet = state;
+    if (state === 'closed') {
+      this.panel = null;
+      if (this.onClose) { const f = this.onClose; this.onClose = null; f(); }
+      setTab('explore');
+    }
+  },
+  close() { this.set('closed'); },
+};
+
+$('#sheet-close').addEventListener('click', () => sheet.close());
+
+// Drag the handle to move between peek, full and closed; tap toggles peek/full.
+(function setupDrag() {
+  const handle = $('#sheet-handle');
+  const node = sheet.node;
+  let drag = null;
+  const currentY = () => new DOMMatrixReadOnly(getComputedStyle(node).transform).m42;
+
+  handle.addEventListener('pointerdown', (e) => {
+    if (sheet.state === 'closed') return;
+    drag = { startY: e.clientY, baseY: currentY(), y: currentY(), moved: false };
+    handle.setPointerCapture(e.pointerId);
+    node.classList.add('dragging');
+  });
+  handle.addEventListener('pointermove', (e) => {
+    // On wide screens the panel is a side card: the handle only toggles size.
+    if (!drag || wideQuery.matches) return;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dy) > 5) drag.moved = true;
+    drag.y = Math.max(0, drag.baseY + dy);
+    node.style.transform = `translateY(${drag.y}px)`;
+  });
+  const end = () => {
+    if (!drag) return;
+    node.classList.remove('dragging');
+    const d = drag; drag = null;
+    if (!d.moved) return sheet.set(sheet.state === 'full' ? 'peek' : 'full');
+    const h = node.offsetHeight;
+    const peekY = h - parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--peek'));
+    if (d.y > peekY + 60) sheet.close();
+    else if (d.y < peekY / 2) sheet.set('full');
+    else sheet.set('peek');
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+})();
+
+// ---------- bottom navigation ----------
+const navButtons = document.querySelectorAll('.bottom-nav button');
+function setTab(tab) {
+  navButtons.forEach((b) => {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
+}
+navButtons.forEach((b) => b.addEventListener('click', () => {
+  closeLayers();
+  const tab = b.dataset.tab;
+  if (tab === 'explore') return sheet.close();
+  if (tab === 'saved') showSaved();
+  if (tab === 'settings') showSettings();
+  setTab(tab);
+}));
+
+// ---------- place card ----------
+const isSaved = (place) => saved.some((s) => s.id === place.id);
+
+function showPlace(place) {
+  map.easeTo({ center: [place.lng, place.lat], padding: sheetPadding(), duration: 400 });
+
+  const saveBtn = el('button', { type: 'button', class: 'chip' });
+  const renderSave = () => {
+    const on = isSaved(place);
+    saveBtn.replaceChildren(icon(on ? 'bookmark' : 'bookmarkOutline'), on ? 'Saved' : 'Save');
+    saveBtn.setAttribute('aria-pressed', String(on));
+  };
+  saveBtn.addEventListener('click', () => {
+    if (isSaved(place)) saved = saved.filter((s) => s.id !== place.id);
+    else saved.unshift({ id: place.id, osm: place.osm || null, name: place.name, category: place.category, lng: place.lng, lat: place.lat });
+    persistSaved();
+    renderSave();
+  });
+  renderSave();
+
+  const coords = `${place.lat.toFixed(6)}, ${place.lng.toFixed(6)}`;
+  const osmMatch = /^([NWR])(\d+)$/.exec(place.osm || '');
+  const osmUrl = osmMatch
+    ? `https://www.openstreetmap.org/${{ N: 'node', W: 'way', R: 'relation' }[osmMatch[1]]}/${osmMatch[2]}`
+    : `https://www.openstreetmap.org/?mlat=${place.lat.toFixed(6)}&mlon=${place.lng.toFixed(6)}#map=19/${place.lat.toFixed(6)}/${place.lng.toFixed(6)}`;
+
+  const subtitle = el('p', { class: 'subtitle' }, [place.category, place.address].filter(Boolean).join(' · '));
+  const details = el('div', { class: 'section' });
+  const content = el('div', null,
+    subtitle,
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'chip primary', onclick: () => openDirections(place) },
+        icon('directions'), 'Directions'),
+      saveBtn,
+      el('button', {
+        type: 'button', class: 'chip',
+        onclick: () => copyText(coords).then(() => toast('Coordinates copied'), () => toast('Could not copy', coords, 6000)),
+      }, icon('copy'), 'Copy coordinates'),
+      el('a', { class: 'chip', href: osmUrl, target: '_blank', rel: 'noopener noreferrer' }, icon('open'), 'OpenStreetMap'),
+    ),
+    details,
+  );
+
+  const token = {};
+  const renderDetails = (info, message, retry) => {
+    if (placeToken !== token) return; // another place was opened meanwhile
+    const rows = [['Type', place.category]];
+    if (info) {
+      if (info.address) rows.push(['Address', info.address]);
+      if (info.hours) rows.push(['Hours', formatHours(info.hours)]);
+      if (info.phone) rows.push(['Phone', phoneLink(info.phone)]);
+      if (info.website) rows.push(['Website', el('a', { href: info.website, target: '_blank', rel: 'noopener noreferrer' }, prettyUrl(info.website))]);
+      if (info.cuisine) rows.push(['Cuisine', info.cuisine]);
+      if (info.wheelchair) rows.push(['Access', WHEELCHAIR[info.wheelchair] || humanise(info.wheelchair)]);
+    }
+    rows.push(['Location', coords]);
+    details.replaceChildren(...[
+      el('h3', null, 'Details'),
+      el('dl', { class: 'facts' }, rows.map(([k, v]) => [el('dt', null, k), el('dd', null, v)])),
+      message ? el('p', { class: 'muted' }, message, retry
+        ? el('button', { type: 'button', class: 'link-btn', onclick: retry }, 'Try again') : null) : null,
+      info ? el('p', { class: 'muted small' }, 'Details from OpenStreetMap contributors, via Nominatim. They may be out of date.') : null,
+    ].filter(Boolean));
+  };
+
+  const load = () => {
+    if (!place.osm) return renderDetails(null, 'No further details for this place.');
+    renderDetails(null, 'Loading details…');
+    AtlasAPI.place(place.osm)
+      .then((data) => {
+        if (placeToken !== token) return;
+        if (data.name && data.name !== place.name) sheet.title.textContent = data.name; // tiles can lag behind OSM
+        if (data.address && !place.address) subtitle.textContent = [place.category, data.address].join(' · ');
+        renderDetails(data);
+      })
+      .catch((e) => {
+        if (e.status === 404) return renderDetails(null, 'OpenStreetMap has no further details for this place.');
+        renderDetails(null, e.status === 429 || e.status === 503
+          ? 'The details server is busy. ' : 'Details aren’t available right now. ', load);
+      });
+  };
+
+  // Opening the sheet runs the previous panel's cleanup first, so claim the token afterwards.
+  sheet.open('place', place.name, content, 'peek', () => { placeToken = null; clearPin(); search.setLabel(null); });
+  placeToken = token;
+  setPin(place);
+  load();
+}
+
+let placeToken = null;
+const WHEELCHAIR = {
+  yes: 'Wheelchair accessible', designated: 'Wheelchair accessible',
+  limited: 'Partly wheelchair accessible', no: 'Not wheelchair accessible',
+};
+const DAYS = { Mo: 'Mon', Tu: 'Tue', We: 'Wed', Th: 'Thu', Fr: 'Fri', Sa: 'Sat', Su: 'Sun', PH: 'Public holidays' };
+
+// OSM opening_hours shown as written, one rule per line, with readable day names.
+// It isn't parsed into "open now" because the full syntax is complex and a wrong answer is worse than none.
+function formatHours(raw) {
+  const frag = document.createDocumentFragment();
+  raw.split(';').map((s) => s.trim()).filter(Boolean).forEach((rule, i) => {
+    if (i) frag.append(el('br'));
+    frag.append(rule.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH)\b/g, (d) => DAYS[d]).replace(/\boff\b/g, 'closed'));
+  });
+  return frag;
+}
+function phoneLink(raw) {
+  const first = raw.split(';')[0].trim();
+  const dial = first.replace(/[^\d+]/g, '');
+  return dial.length >= 5 ? el('a', { href: 'tel:' + dial }, first) : first;
+}
+function prettyUrl(u) {
+  try { const x = new URL(u); return x.hostname.replace(/^www\./, '') + (x.pathname.length > 1 ? x.pathname.replace(/\/$/, '') : ''); }
+  catch { return u; }
+}
+
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  return Promise.reject(new Error('clipboard unavailable'));
+}
+function sheetPadding() {
+  return wideQuery.matches ?{ left: 420, top: 0, right: 0, bottom: 0 } : { bottom: 200, top: 0, left: 0, right: 0 };
+}
+
+// ---------- saved places ----------
+function showSaved() {
+  const list = el('ul', { class: 'list' });
+  const render = () => {
+    if (!saved.length) {
+      list.replaceChildren(el('li', { class: 'empty' }, 'No saved places yet. Tap a place on the map, then Save.'));
+      return;
+    }
+    list.replaceChildren(...saved.map((p) => el('li', null,
+      el('button', {
+        type: 'button',
+        onclick: () => { map.jumpTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 16) }); showPlace(p); },
+      }, el('strong', null, p.name), el('small', null, p.category)),
+      el('button', {
+        type: 'button', class: 'icon-btn', 'aria-label': `Remove ${p.name}`,
+        onclick: () => { saved = saved.filter((s) => s.id !== p.id); persistSaved(); render(); },
+      }, icon('bookmark')),
+    )));
+  };
+  render();
+  sheet.open('saved', 'Saved', el('div', null,
+    el('p', { class: 'subtitle' }, 'Stored only on this device. Never uploaded.'), list), 'full');
+}
+
+// ---------- settings ----------
+function radioGroup(options, current, onPick) {
+  const group = el('div', { role: 'radiogroup' });
+  const render = (value) => group.replaceChildren(...Object.entries(options).map(([key, o]) => el('button', {
+    type: 'button', role: 'radio', class: 'option', 'aria-checked': String(key === value),
+    onclick: () => { onPick(key); render(key); },
+  }, el('span', { class: 'dot' }), el('span', null, typeof o === 'string' ? o : o.label,
+    o.hint ? el('small', null, o.hint) : null))));
+  render(current);
+  return group;
+}
+
+// The privacy text describes whichever connection mode is in use right now.
+function privacySection() {
+  const viaServer = AtlasAPI.connection().proxy;
+  const route = viaServer
+    ? (AtlasAPI.native ? 'through your Atlas server' : 'through the Atlas server')
+    : 'directly from this phone';
+  const ipNote = viaServer
+    ? 'They see the server’s IP address, not yours. The Atlas server doesn’t log or store requests.'
+    : 'They can see your IP address. To hide it, set up your own Atlas server under Connection.';
+  return el('div', { class: 'section' },
+    el('h3', null, 'Privacy'),
+    el('p', null, 'Atlas has no ads, analytics, accounts or tracking.'),
+    el('p', null, 'Map images come straight from OpenFreeMap (tiles.openfreemap.org), which sees your IP address and which areas of the map you view.'),
+    el('p', null, `Searches, place details and directions go ${route} to Photon (photon.komoot.io), Nominatim (nominatim.openstreetmap.org) and Valhalla (valhalla1.openstreetmap.de). ${ipNote}`),
+    el('p', null, 'They see your search text, the map centre rounded to about 1 km, the places you open, and the exact start and end of each route. During guidance, Valhalla also sees your position whenever you leave the route and Atlas asks for a new one.'),
+    el('p', null, AtlasAPI.native
+      ? 'Location is only used when you tap the location button, ask for directions, or navigate. During navigation Atlas keeps using GPS in the background and shows a notification while it does. Atlas never stores your location or keeps a history.'
+      : 'Location is only used when you tap the location button, ask for directions, or navigate. Atlas never stores it or keeps a history.'),
+    el('p', null, 'Spoken directions use your device’s built-in voice.'),
+    el('p', null, 'Saved places and settings stay on this device.'),
+  );
+}
+
+// App only: talk to the OSM services directly, or through the user's own Atlas server.
+function connectionSection() {
+  const input = el('input', {
+    type: 'url', class: 'text-input', placeholder: 'https://atlas.example.com', value: prefs.serverUrl || '',
+    'aria-label': 'Atlas server address', inputmode: 'url', autocapitalize: 'off', spellcheck: 'false',
+  });
+  const status = el('p', { class: 'muted small' });
+  const save = () => {
+    const v = input.value.trim().replace(/\/$/, '');
+    if (v && !/^https:\/\/[^\s/]+[^\s]*$/i.test(v)) {
+      status.textContent = 'Use an https:// address.';
+      return;
+    }
+    prefs.serverUrl = v;
+    savePrefs();
+    showSettings();
+    toast(v ? 'Using your Atlas server' : 'Connecting directly');
+  };
+  return el('div', { class: 'section' },
+    el('h3', null, 'Connection'),
+    el('p', null, prefs.serverUrl
+      ? 'Searches and directions go through your Atlas server.'
+      : 'Searches and directions go directly to the OpenStreetMap services. Add your own Atlas server to hide your IP address from them.'),
+    el('div', { class: 'field-row' }, input,
+      el('button', { type: 'button', class: 'chip primary', onclick: save }, 'Save')),
+    status,
+  );
+}
+
+function showSettings() {
+  const content = el('div', null,
+    el('div', { class: 'section' },
+      el('h3', null, 'Appearance'),
+      radioGroup(THEMES, prefs.theme, (t) => { prefs.theme = t; savePrefs(); applyTheme(); }),
+    ),
+    el('div', { class: 'section' },
+      el('h3', null, 'Distance units'),
+      radioGroup(UNITS, prefs.units, (u) => { prefs.units = u; savePrefs(); }),
+    ),
+    AtlasAPI.native ? connectionSection() : null,
+    privacySection(),
+    el('div', { class: 'section' },
+      el('h3', null, 'Your data'),
+      el('button', {
+        type: 'button', class: 'chip danger',
+        onclick: () => {
+          if (!confirm('Delete all saved places and settings from this device? This cannot be undone.')) return;
+          saved = []; store.remove(SAVED_KEY); store.remove(PREFS_KEY);
+          Object.assign(prefs, { theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '' });
+          applyTheme();
+          toast('Saved places and settings deleted');
+          showSettings(); setTab('settings');
+        },
+      }, 'Delete saved places and settings'),
+    ),
+    el('div', { class: 'section' },
+      el('h3', null, 'About'),
+      el('p', { class: 'muted' }, 'Map data © OpenStreetMap contributors. Tiles by OpenFreeMap. Rendering by MapLibre GL JS.'),
+    ),
+  );
+  sheet.open('settings', 'Settings', content, 'full');
+}
+
+// ---------- layers menu ----------
+const layersBtn = $('#layers-btn');
+const layersMenu = $('#layers-menu');
+function openLayers() {
+  layersMenu.replaceChildren(el('h3', null, 'Map style'),
+    radioGroup(LAYERS, prefs.layer, (l) => { prefs.layer = l; savePrefs(); updateMapStyle(); closeLayers(); }));
+  layersMenu.hidden = false;
+  layersBtn.setAttribute('aria-expanded', 'true');
+  layersMenu.querySelector('[aria-checked="true"]').focus();
+}
+function closeLayers() {
+  if (layersMenu.hidden) return;
+  layersMenu.hidden = true;
+  layersBtn.setAttribute('aria-expanded', 'false');
+}
+layersBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (layersMenu.hidden) openLayers(); else closeLayers();
+});
+document.addEventListener('click', (e) => {
+  if (!layersMenu.hidden && !layersMenu.contains(e.target) && e.target !== layersBtn) closeLayers();
+});
+
+// ---------- search ----------
+const search = {
+  view: $('#search-view'), input: $('#search-input'), results: $('#search-results'),
+  status: $('#search-status'), clearBtn: $('#search-clear'), label: $('#search-label'), bar: $('#search-bar'),
+  timer: null, controller: null, lastQuery: '',
+
+  open() {
+    closeLayers();
+    $('#search-note').textContent = AtlasAPI.connection().proxy
+      ? 'Searches go through the Atlas server to Photon (OpenStreetMap data) and aren’t saved. Results near the map’s centre come first.'
+      : 'Searches go directly to Photon (OpenStreetMap data), which sees your IP address. They aren’t saved. Results near the map’s centre come first.';
+    this.view.hidden = false;
+    this.input.focus();
+    this.input.select();
+  },
+  close() {
+    this.view.hidden = true;
+    this.pickCallback = null;
+    this.input.placeholder = 'Search for a place or address';
+    clearTimeout(this.timer);
+    if (this.controller) this.controller.abort();
+    this.bar.focus();
+  },
+  setLabel(text) {
+    this.label.textContent = text || 'Search here';
+    this.bar.classList.toggle('has-value', !!text);
+  },
+  schedule() {
+    const q = this.input.value.trim();
+    this.clearBtn.hidden = !this.input.value;
+    clearTimeout(this.timer);
+    if (q.length < 3) {
+      if (this.controller) this.controller.abort();
+      this.lastQuery = '';
+      this.results.replaceChildren();
+      this.status.textContent = q.length ? 'Keep typing…' : '';
+      return;
+    }
+    // Debounced to stay well within the public search server's fair-use limits.
+    this.timer = setTimeout(() => this.run(q), 350);
+  },
+  async run(q) {
+    if (q === this.lastQuery) return;
+    this.lastQuery = q;
+    if (this.controller) this.controller.abort();
+    const controller = this.controller = new AbortController();
+    const c = map.getCenter();
+    this.status.textContent = 'Searching…';
+    try {
+      const data = await AtlasAPI.search({ q, lat: c.lat.toFixed(2), lon: c.lng.toFixed(2) }, controller.signal);
+      if (controller !== this.controller) return; // a newer search started
+      this.render(data.results || [], q);
+    } catch (e) {
+      if (e.name === 'AbortError' || controller !== this.controller) return;
+      this.lastQuery = '';
+      this.results.replaceChildren();
+      this.status.textContent = e.status === 429 || e.status === 503
+        ? 'The search server is busy. Try again in a moment.'
+        : 'Search isn’t available right now. Check your connection.';
+    }
+  },
+  render(items, q) {
+    this.status.textContent = items.length ? '' : `No results for “${q}”.`;
+    this.results.replaceChildren(...items.map((p) => el('li', null,
+      el('button', { type: 'button', onclick: () => this.choose(p) },
+        el('strong', null, highlight(p.name, q)),
+        el('small', null, [p.category, p.address].filter(Boolean).join(' · '))),
+    )));
+  },
+  // Pick mode: the next chosen result goes to `callback` instead of opening a place card.
+  pick(callback, placeholder) {
+    this.pickCallback = callback;
+    this.input.placeholder = placeholder || 'Search for a place or address';
+    this.input.value = '';
+    this.lastQuery = '';
+    this.results.replaceChildren();
+    this.status.textContent = '';
+    this.clearBtn.hidden = true;
+    this.open();
+  },
+  choose(p) {
+    const cb = this.pickCallback;
+    this.close();
+    if (cb) return cb(p);
+    map.jumpTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 16) });
+    showPlace({ id: `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`, osm: p.osm, name: p.name,
+      category: p.category, address: p.address, lng: p.lng, lat: p.lat });
+    this.setLabel(p.name); // after showPlace, whose cleanup of the previous card resets the label
+  },
+};
+
+// Bold the part of a name that matches the query (text nodes only, no HTML injection).
+function highlight(name, q) {
+  const i = name.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return name;
+  const frag = document.createDocumentFragment();
+  frag.append(name.slice(0, i), el('mark', null, name.slice(i, i + q.length)), name.slice(i + q.length));
+  return frag;
+}
+
+search.bar.addEventListener('click', () => search.open());
+search.input.addEventListener('input', () => search.schedule());
+search.input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const q = search.input.value.trim();
+    if (q.length >= 2) { clearTimeout(search.timer); search.run(q); }
+  } else if (e.key === 'ArrowDown') {
+    const first = search.results.querySelector('button');
+    if (first) { e.preventDefault(); first.focus(); }
+  }
+});
+search.results.addEventListener('keydown', (e) => {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+  const buttons = [...search.results.querySelectorAll('li > button:first-child')];
+  const i = buttons.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  if (e.key === 'ArrowUp' && i === 0) search.input.focus();
+  else (buttons[i + (e.key === 'ArrowDown' ? 1 : -1)] || buttons[i]).focus();
+});
+$('#search-back').addEventListener('click', () => search.close());
+search.clearBtn.addEventListener('click', () => {
+  search.input.value = '';
+  search.schedule();
+  search.input.focus();
+});
+
+// ---------- keyboard ----------
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || document.body.dataset.nav) return;
+  if (!search.view.hidden) search.close();
+  else if (!layersMenu.hidden) { closeLayers(); layersBtn.focus(); } else if (sheet.state !== 'closed') sheet.close();
+});
+
+// ---------- location ----------
+function setupLocation() {
+  if (!('geolocation' in navigator)) return;
+  const btn = $('#locate');
+  btn.hidden = false;
+
+  let watchId = null;
+  let marker = null;
+  let centredOnce = false;
+
+  function stop() {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    if (marker) { marker.remove(); marker = null; }
+    btn.setAttribute('aria-pressed', 'false');
+  }
+
+  btn.addEventListener('click', () => {
+    if (watchId !== null) return stop();
+    btn.setAttribute('aria-pressed', 'true');
+    centredOnce = false;
+    // The browser asks for permission the first time this runs.
+    watchId = navigator.geolocation.watchPosition((pos) => {
+      const lngLat = [pos.coords.longitude, pos.coords.latitude];
+      if (!marker) marker = new maplibregl.Marker({ element: el('div', { class: 'me' }) }).setLngLat(lngLat).addTo(map);
+      else marker.setLngLat(lngLat);
+      if (!centredOnce) {
+        centredOnce = true;
+        map.flyTo({ center: lngLat, zoom: Math.max(map.getZoom(), 15) });
+      }
+    }, (err) => {
+      stop();
+      toast('Location unavailable', err.code === err.PERMISSION_DENIED
+        ? 'Permission was denied. The map works without it.'
+        : 'Your device could not provide a location.', 5000);
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+  });
+}
+
+// ---------- start ----------
+darkQuery.addEventListener('change', () => { if (prefs.theme === 'system') applyTheme(); });
+
+if (typeof maplibregl === 'undefined') {
+  toast('Map library missing', 'Run "npm.cmd install" in the Atlas folder, then restart the server.', 60000);
+} else {
+  initMap();
+  applyTheme();
+  setupLocation();
+}

@@ -1,0 +1,100 @@
+name: Android APK
+
+# Builds the Atlas APK on every push and pull request.
+# Pushing a tag like v0.5.0 also publishes a GitHub Release with the signed APK attached.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install and test
+        run: |
+          npm ci
+          npm test
+
+      - name: Build web app and sync into Android project
+        run: |
+          npm run build:web
+          npx cap sync android
+
+      - name: Version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            NAME="${GITHUB_REF_NAME#v}"
+          else
+            NAME="$(node -p "require('./package.json').version")-build.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "ATLAS_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "ATLAS_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      # Secrets are not available to pull requests from forks; those get a debug build instead.
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ATLAS_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ATLAS_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ATLAS_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/atlas-release.p12"
+            {
+              echo "ATLAS_KEYSTORE_FILE=$RUNNER_TEMP/atlas-release.p12"
+              echo "ATLAS_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "ATLAS_KEY_ALIAS=$KEY_ALIAS"
+            } >> "$GITHUB_ENV"
+            echo "SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "No signing key configured: building a debug APK."
+          fi
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          if [ "$SIGNED" = "1" ]; then
+            ./gradlew --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/atlas-${{ steps.version.outputs.name }}.apk"
+          else
+            ./gradlew --no-daemon assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/atlas-${{ steps.version.outputs.name }}-debug.apk"
+          fi
+
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/atlas-release.p12"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atlas-apk
+          path: atlas-*.apk
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNED == '1'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: atlas-*.apk
+          generate_release_notes: true

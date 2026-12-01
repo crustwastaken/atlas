@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <title>Atlas</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body data-sheet="closed">
+  <div id="map" aria-label="Map"></div>
+
+  <header class="topbar">
+    <button id="search-bar" class="search" type="button" aria-label="Search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5Zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14Z"/></svg>
+      <span id="search-label">Search here</span>
+    </button>
+  </header>
+
+  <div id="search-view" class="search-view" role="dialog" aria-label="Search" hidden>
+    <div class="search-field">
+      <button id="search-back" class="icon-btn plain" type="button" aria-label="Close search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2Z"/></svg>
+      </button>
+      <input id="search-input" type="search" placeholder="Search for a place or address" autocomplete="off"
+        autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search for a place or address"
+        aria-controls="search-results" maxlength="200">
+      <button id="search-clear" class="icon-btn plain" type="button" aria-label="Clear search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+      </button>
+    </div>
+    <p id="search-status" class="search-status" role="status" aria-live="polite"></p>
+    <ul id="search-results" class="list results"></ul>
+    <p id="search-note" class="search-note"></p>
+  </div>
+
+  <button id="layers-btn" class="fab small layers-fab" type="button" aria-label="Map layers" aria-haspopup="true" aria-expanded="false" title="Map layers">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.99 18.54 4.62 12.81 3 14.07l9 7 9-7-1.63-1.27-7.38 5.74ZM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16Z"/></svg>
+  </button>
+  <div id="layers-menu" class="popover" role="dialog" aria-label="Map layers" hidden></div>
+
+  <button id="locate" class="fab locate-fab" type="button" aria-label="Show my location" title="Show my location" aria-pressed="false" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.94 3A9 9 0 0 0 13 3.06V1h-2v2.06A9 9 0 0 0 3.06 11H1v2h2.06A9 9 0 0 0 11 20.94V23h2v-2.06A9 9 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>
+  </button>
+
+  <section id="sheet" class="sheet" data-state="closed" aria-hidden="true" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <button id="sheet-handle" class="sheet-handle" type="button" aria-label="Expand or collapse panel"><span></span></button>
+      <div class="sheet-titlebar">
+        <h2 id="sheet-title"></h2>
+        <button id="sheet-close" class="icon-btn" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="sheet-body" class="sheet-body"></div>
+  </section>
+
+  <nav class="bottom-nav" aria-label="Main">
+    <button type="button" data-tab="explore" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3l-.16.03L15 5.1 9 3 3.36 4.9c-.21.07-.36.25-.36.48V20.5c0 .28.22.5.5.5l.16-.03L9 18.9l6 2.1 5.64-1.9c.21-.07.36-.25.36-.48V3.5c0-.28-.22-.5-.5-.5ZM15 19l-6-2.11V5l6 2.11V19Z"/></svg>
+      <span>Explore</span>
+    </button>
+    <button type="button" data-tab="saved">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2Z"/></svg>
+      <span>Saved</span>
+    </button>
+    <button type="button" data-tab="settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17v2h6v-2H3ZM3 5v2h10V5H3Zm10 16v-2h8v-2h-8v-2h-2v6h2ZM7 9v2H3v2h4v2h2V9H7Zm14 4v-2H11v2h10Zm-6-4h2V7h4V5h-4V3h-2v6Z"/></svg>
+      <span>Settings</span>
+    </button>
+  </nav>
+
+  <!-- Live navigation -->
+  <div id="nav-banner" class="nav-banner" role="status" aria-live="polite" hidden>
+    <div id="nav-arrow" class="nav-arrow" aria-hidden="true"></div>
+    <div class="nav-instruction">
+      <div id="nav-dist" class="nav-dist"></div>
+      <div id="nav-text" class="nav-text"></div>
+    </div>
+  </div>
+  <button id="nav-recenter" class="chip recenter" type="button" hidden>Re-centre</button>
+  <div id="nav-bar" class="nav-bar" hidden>
+    <div class="nav-summary">
+      <strong id="nav-eta"></strong>
+      <span id="nav-remaining"></span>
+    </div>
+    <button id="nav-mute" class="icon-btn" type="button" aria-label="Voice guidance" aria-pressed="true"></button>
+    <button id="nav-end" class="chip end" type="button">End</button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/vendor/maplibre/maplibre-gl.js"></script>
+  <script src="/vendor/capacitor/capacitor.js"></script>
+  <script src="/geo-core.js"></script>
+  <script src="/api.js"></script>
+  <script src="/app.js"></script>
+  <script src="/directions.js"></script>
+</body>
+</html>

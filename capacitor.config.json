@@ -1,0 +1,12 @@
+{
+  "appId": "app.atlas.maps",
+  "appName": "Atlas",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "useLegacyBridge": true,
+    "appendUserAgent": "Atlas-privacy-map/0.5"
+  }
+}

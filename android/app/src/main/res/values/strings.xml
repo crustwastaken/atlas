@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Atlas</string>
+    <string name="title_activity_main">Atlas</string>
+    <string name="package_name">app.atlas.maps</string>
+    <string name="custom_url_scheme">app.atlas.maps</string>
+    <!-- Background navigation notification (capacitor-community/background-geolocation) -->
+    <string name="capacitor_background_geolocation_notification_channel_name">Navigation</string>
+    <string name="capacitor_background_geolocation_notification_icon">drawable/ic_stat_atlas</string>
+</resources>

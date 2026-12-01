@@ -1,0 +1,136 @@
+# Atlas
+
+A privacy-first map app for Android, built on **OpenStreetMap** data. No ads, no analytics, no accounts.
+
+It comes in two forms from the same code:
+
+- **Android app (APK):** built by GitHub Actions and attached to each GitHub Release. It works on its own, with no server needed.
+- **Web version:** a small Node server that serves the app and proxies searches and routes, so the map services never see your IP address.
+
+## Features
+
+- Interactive map with Standard, Bright, Light grey and Night styles, plus light and dark themes.
+- Search with autocomplete, and place cards with address, opening hours, phone, website, cuisine and wheelchair access.
+- Saved places, stored only on your device.
+- Directions for driving, cycling and walking, with up to three route options and a step list.
+- Live turn-by-turn navigation:
+  - an instruction banner and spoken prompts
+  - automatic rerouting and arrival detection
+  - remaining time and arrival time
+  - a map that follows you, with a Re-centre button.
+- **In the Android app:** navigation keeps working with the screen off or while you use other apps. A "Navigating" notification shows while GPS is in use. The app also uses native voice and keeps the screen awake.
+
+## Install the Android app
+
+1. Open the repository's **Releases** page and download `atlas-<version>.apk`.
+2. On your phone, open the file and allow "Install unknown apps" for your browser or file manager when Android asks.
+3. On first navigation, Atlas asks for location access. Choose **While using the app**. During navigation, Android shows a notification while Atlas uses GPS in the background.
+
+Updates are installed the same way. They must be signed with the same key, which the release workflow does automatically.
+
+## Build and release (GitHub Actions)
+
+`.github/workflows/android.yml` runs on every push and pull request. It:
+
+1. Runs `npm ci` and `npm test`.
+2. Runs `npm run build:web` and `npx cap sync android`.
+3. Builds the APK with Gradle (JDK 21 and the Android SDK come preinstalled on GitHub's runners).
+4. Uploads the APK as a build artifact.
+5. On a `v*` tag (for example `v0.5.0`), publishes a GitHub Release with the signed APK attached.
+
+### One-time setup: signing key
+
+```powershell
+npm.cmd run make-keystore
+```
+
+This creates `.local/atlas-release.p12` and `.local/github-secrets.txt` (both git-ignored). Add the three values from the text file as repository secrets: `ATLAS_KEYSTORE_BASE64`, `ATLAS_KEYSTORE_PASSWORD` and `ATLAS_KEY_ALIAS`. Then delete the text file.
+
+**Back up `atlas-release.p12` and its password somewhere safe.** If the key is lost, phones can't install updates over the existing app. Users would have to uninstall it first and lose their saved places.
+
+Without the secrets, the workflow builds a debug APK instead. Debug APKs install fine, but each one is signed with a different throwaway key.
+
+### Publish a release
+
+```powershell
+git tag v0.5.0
+```
+
+```powershell
+git push origin v0.5.0
+```
+
+### Local Android build (optional)
+
+Building locally needs JDK 21 and the Android SDK, for example from Android Studio. Run `npm.cmd run sync`, then open `android/` in Android Studio.
+
+## Run the web version
+
+```powershell
+cd C:\Users\crust\Documents\Atlas
+npm.cmd install
+node server.js
+```
+
+Then open <http://localhost:5173>. `npm.cmd test` runs the server checks. Use `npm.cmd` rather than `npm` if PowerShell blocks scripts.
+
+Browsers only allow GPS on `https://` pages or on `localhost`. To use the web version from a phone, host it behind HTTPS.
+
+## How it's built
+
+| Part | Uses | Notes |
+|---|---|---|
+| Map display | [MapLibre GL JS](https://maplibre.org) 4.7.1, bundled with the app | Open source (BSD-3) |
+| Map tiles and styles | [OpenFreeMap](https://openfreemap.org) | Free, no key, OSM data. Atlas adds its own place-label layer to styles that don't draw places |
+| Search | [Photon](https://photon.komoot.io) | Fair-use public instance. Waits for 3+ characters and a 350 ms pause. Cached for 10 minutes |
+| Place details | [Nominatim](https://nominatim.openstreetmap.org) `/lookup` | Only used for one place at a time (its policy forbids autocomplete). Limited to 1 request per second, sent with an identifying User-Agent, cached for 30 minutes |
+| Routing | [Valhalla](https://valhalla.github.io/valhalla/) on the FOSSGIS public server | Fair use, not for heavy or commercial use. Limited to 1 request per second, cached for 5 minutes |
+| Navigation engine | `public/directions.js` | Matches your position to the route, picks the next instruction, speaks the prompts, and reroutes after 3 poor matches in a row (at most every 10 s) |
+| Shared request code | `public/geo-core.js` | Used by both the server proxy (`geo.js`) and the app's direct mode (`public/api.js`) |
+| Android shell | [Capacitor](https://capacitorjs.com) 8.6 | Plugins: `background-geolocation` (GPS with screen off), `text-to-speech`, `keep-awake` |
+
+The server can use self-hosted services via `PHOTON_URL`, `NOMINATIM_URL` and `VALHALLA_URL`. `ATLAS_CONTACT` adds contact details to the User-Agent, which Nominatim asks heavier users to include.
+
+### Known limits
+
+- Place details come from OSM tags and vary by area. There are no photos, ratings or reviews.
+- Opening hours are shown as written in OSM. Atlas doesn't work out "open now", because a wrong answer would be misleading.
+- There's no street-level imagery.
+- There's no live traffic, so times assume normal conditions.
+- There's no lane guidance, speed limits or speed camera warnings.
+- In the web version, guidance only works while the page is open and the screen is on.
+- On Android 13 and later, if notification permission is off, the navigation notification is hidden but GPS keeps working.
+- Navigation has been tested with simulated GPS. It hasn't been tested on a real drive or walk yet.
+- The free public services have rate limits. Heavy use should go to self-hosted instances.
+
+## Privacy
+
+Atlas has no ads, analytics, accounts or telemetry. Nothing is uploaded except the requests listed here.
+
+**Map tiles:** these always come straight from `tiles.openfreemap.org`, which sees your IP address and the map areas you view.
+
+**Search, place details and directions** go to Photon, Nominatim and Valhalla. Those services see:
+
+- your search text
+- the map centre rounded to about 1 km, used to rank nearby results
+- the OSM ID of each place you open
+- the exact start and end of each route
+- during guidance, your current position and heading whenever you leave the route and Atlas asks for a new one.
+
+Whether they also see your IP address depends on how you connect:
+
+- **Android app, direct mode (default):** requests go straight from your phone, so these services see your IP address.
+- **Android app with your own server:** under Settings → Connection, enter the `https://` address of an Atlas server you run. Requests then go through it, and the services see the server's IP address, not yours.
+- **Web version:** requests always go through the Atlas server that serves the page.
+
+**The Atlas server** keeps a short in-memory cache (10–30 minutes) and doesn't log requests. Whoever runs the server could see your searches, so use your own.
+
+**Location:** Atlas asks for permission only when you tap the location button, ask for directions, or start navigating. Your position is used on the device and only sent when routing needs it, as described above. Atlas never stores your location or keeps a history. In the Android app, GPS stays on during navigation, with a notification, until you end it.
+
+**Saved places and settings** stay on your device. Settings → "Delete saved places and settings" removes them.
+
+**Voice:** spoken directions use your phone's text-to-speech engine.
+
+## Attribution
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL), tiles by OpenFreeMap / OpenMapTiles. The attribution control on the map must stay visible.

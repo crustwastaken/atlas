@@ -1,0 +1,36 @@
+// Starts the server on a random port and checks static serving, vendor mount and path traversal.
+'use strict';
+const assert = require('assert');
+const { server } = require('../server.js');
+
+server.listen(0, async () => {
+  const base = 'http://localhost:' + server.address().port;
+  try {
+    const home = await fetch(base + '/');
+    assert.strictEqual(home.status, 200);
+    assert.match(home.headers.get('content-security-policy'), /connect-src 'self' https:\/\/tiles\.openfreemap\.org/);
+    assert.strictEqual((await fetch(base + '/vendor/maplibre/maplibre-gl.js')).status, 200);
+    assert.strictEqual((await fetch(base + '/app.js')).status, 200);
+    assert.notStrictEqual((await fetch(base + '/%2e%2e/server.js')).status, 200);
+    assert.notStrictEqual((await fetch(base + '/vendor/maplibre/%2e%2e/package.json')).status, 200);
+    // Input validation happens before any upstream request.
+    assert.strictEqual((await fetch(base + '/api/search?q=a')).status, 400);
+    assert.strictEqual((await fetch(base + '/api/search?q=' + 'x'.repeat(201))).status, 400);
+    assert.strictEqual((await fetch(base + '/api/place?osm=X123')).status, 400);
+    assert.strictEqual((await fetch(base + '/api/place?osm=N1;drop')).status, 400);
+    assert.strictEqual((await fetch(base + '/api/search?q=test', { method: 'POST' })).status, 405);
+    assert.strictEqual((await fetch(base + '/api/route?from=0,0&to=1,1&mode=fly')).status, 400);
+    assert.strictEqual((await fetch(base + '/api/route?from=999,0&to=1,1&mode=walk')).status, 400);
+    assert.strictEqual((await fetch(base + '/api/route?from=abc&to=1,1')).status, 400);
+
+    // Polyline6 decoding (Google's reference example, scaled to 6 decimals).
+    const { decodePolyline6 } = require('../geo.js');
+    assert.deepStrictEqual(decodePolyline6('_izlhA~rlgdF_{geC~ywl@_kwzCn`{nI'),
+      [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]]);
+    console.log('server test passed');
+  } catch (e) {
+    console.error(e); process.exitCode = 1;
+  } finally {
+    server.close();
+  }
+});

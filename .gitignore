@@ -1,0 +1,8 @@
+.local/
+.claude/
+*.p8
+*.p12
+*.jks
+*.keystore
+node_modules/
+www/
