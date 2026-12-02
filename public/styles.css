@@ -241,7 +241,14 @@ body[data-nav] .maplibregl-ctrl-top-right { display: none !important; }
 .nav-puck { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%;
   background: #0b57d0; color: #fff; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); }
 .nav-puck svg { width: 26px; height: 26px; }
+/* During navigation the bottom bar replaces the tab bar: lift the scale and the OpenStreetMap
+   attribution (which must stay visible) above it. */
+body[data-nav] .maplibregl-ctrl-bottom-left,
+body[data-nav] .maplibregl-ctrl-bottom-right { bottom: calc(92px + env(safe-area-inset-bottom)); }
+body[data-nav] .maplibregl-ctrl-bottom-right { right: 0; }
 @media (min-width: 768px) {
+  body[data-nav] .maplibregl-ctrl-bottom-left { bottom: 0; left: 452px; }
+  body[data-nav] .maplibregl-ctrl-bottom-right { bottom: 0; }
   .nav-bar { left: 16px; right: auto; width: 420px; bottom: 16px; border-radius: 20px; padding-bottom: 14px; }
 }
 

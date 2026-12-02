@@ -188,17 +188,28 @@ function drawRoutes() {
     map.once('style.load', drawRoutes);
     return;
   }
-  const firstSymbol = (map.getStyle().layers.find((l) => l.type === 'symbol') || {}).id;
+  const before = routeBeforeId();
   const line = { 'line-cap': 'round', 'line-join': 'round' };
   map.addLayer({ id: 'atlas-route-alt', type: 'line', source: ROUTE_SOURCE, layout: line,
     filter: ['==', ['get', 'selected'], false],
-    paint: { 'line-color': '#8e9aaf', 'line-width': 7, 'line-opacity': 0.85 } }, firstSymbol);
+    paint: { 'line-color': '#8e9aaf', 'line-width': 7, 'line-opacity': 0.85 } }, before);
   map.addLayer({ id: 'atlas-route-casing', type: 'line', source: ROUTE_SOURCE, layout: line,
     filter: ['==', ['get', 'selected'], true],
-    paint: { 'line-color': '#0b57d0', 'line-width': 11 } }, firstSymbol);
+    paint: { 'line-color': '#0b57d0', 'line-width': 11 } }, before);
   map.addLayer({ id: 'atlas-route-line', type: 'line', source: ROUTE_SOURCE, layout: line,
     filter: ['==', ['get', 'selected'], true],
-    paint: { 'line-color': '#4c8dff', 'line-width': 7 } }, firstSymbol);
+    paint: { 'line-color': '#4c8dff', 'line-width': 7 } }, before);
+}
+
+// The route goes above every road, building and area layer, and below the labels drawn after
+// them. Styles order their layers differently: in "dark" the first label (water names) comes
+// before the roads, so "just below the first label" would hide the route under the roads.
+function routeBeforeId() {
+  const layers = map.getStyle().layers;
+  let lastShape = -1;
+  layers.forEach((l, i) => { if (l.type !== 'symbol' && !l.id.startsWith('atlas-route')) lastShape = i; });
+  const label = layers.slice(lastShape + 1).find((l) => l.type === 'symbol');
+  return label ? label.id : undefined; // undefined = on top
 }
 if (typeof map !== 'undefined' && map) {
   // A style change removes custom layers; put the route back.
@@ -249,13 +260,15 @@ function openDirections(place) {
   useMyLocation();
 }
 
-function useMyLocation() {
+// keepRoute: leave the current route on the map until the new one arrives (used after
+// navigation ends), so a slow or failed re-plan doesn't leave the map empty.
+function useMyLocation(keepRoute = false) {
   dir.status = 'Finding your location…';
   renderDirections();
   locateOnce().then((pos) => {
     if (!dir.body) return;
     dir.origin = { name: 'Your location', lng: pos.coords.longitude, lat: pos.coords.latitude, isMe: true };
-    fetchRoutes();
+    fetchRoutes(keepRoute);
   }, (err) => {
     if (!dir.body) return;
     dir.status = `${locationErrorText(err && err.code)} Or choose a starting point instead.${err && err.detail ? ` (${err.detail})` : ''}`;
@@ -278,13 +291,15 @@ function setMode(mode) {
   if (dir.origin) fetchRoutes(); else renderDirections();
 }
 
-async function fetchRoutes() {
+async function fetchRoutes(keepRoute = false) {
   if (!dir.origin || !dir.dest) return;
   if (dir.controller) dir.controller.abort();
   const controller = dir.controller = new AbortController();
-  dir.status = 'Finding routes…';
-  dir.routes = [];
-  drawRoutes();
+  dir.status = keepRoute && dir.routes.length ? 'Updating route…' : 'Finding routes…';
+  if (!keepRoute) {
+    dir.routes = [];
+    drawRoutes();
+  }
   showOriginMarker();
   renderDirections();
   try {
@@ -464,7 +479,7 @@ function stopNavigation() {
   nav.ui.recenter.hidden = true;
   map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
   // Back to the planner, re-planned from where the user is now.
-  if (dir.body) useMyLocation();
+  if (dir.body) useMyLocation(true);
 }
 
 function navPadding() {
