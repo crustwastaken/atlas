@@ -7,9 +7,14 @@ android {
         applicationId "app.atlas.maps"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // Set by CI: run number and tag. Local builds fall back to 1 / dev.
-        versionCode((System.getenv("ATLAS_VERSION_CODE") ?: "1") as Integer)
-        versionName System.getenv("ATLAS_VERSION_NAME") ?: "0.5.0-dev"
+        // Version comes from package.json, so every build of the same source gets the same numbers:
+        // versionCode = major*10000 + minor*100 + patch (0.6.0 -> 600). Releases before 0.5.5
+        // used the CI run number (at most 11), so updates keep installing normally.
+        // CI may add a suffix to the name for non-release builds (ATLAS_VERSION_SUFFIX).
+        def atlasVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+        def versionParts = atlasVersion.tokenize('.-').take(3).collect { it as Integer }
+        versionCode versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
+        versionName atlasVersion + (System.getenv("ATLAS_VERSION_SUFFIX") ?: "")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

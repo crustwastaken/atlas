@@ -238,9 +238,15 @@ body[data-nav] .maplibregl-ctrl-top-right { display: none !important; }
 .chip.end { background: var(--danger); border-color: var(--danger); color: #fff; height: 44px; padding: 0 20px; }
 .recenter { position: fixed; z-index: 9; left: 50%; transform: translateX(-50%);
   bottom: calc(100px + env(safe-area-inset-bottom)); box-shadow: var(--shadow); }
-.nav-puck { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%;
-  background: #0b57d0; color: #fff; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .4); }
-.nav-puck svg { width: 26px; height: 26px; }
+.nav-marker { width: 40px; height: 40px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .45)); }
+.nav-marker svg { width: 40px; height: 40px; display: block; }
+.marker-row { display: flex; align-items: center; gap: 16px; }
+.marker-row [role="radiogroup"] { flex: 1; }
+.marker-preview { width: 64px; height: 64px; flex: none; display: grid; place-items: center; border-radius: 16px; background: var(--surface-2); }
+.swatches { display: flex; gap: 12px; margin-top: 10px; }
+.swatch { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--swatch); cursor: pointer;
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--line); }
+.swatch[aria-checked="true"] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--swatch); }
 /* During navigation the bottom bar replaces the tab bar: lift the scale and the OpenStreetMap
    attribution (which must stay visible) above it. */
 body[data-nav] .maplibregl-ctrl-bottom-left,

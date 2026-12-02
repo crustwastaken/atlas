@@ -6,7 +6,7 @@
   "description": "Privacy-first map app using OpenStreetMap data",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/server.test.js",
+    "test": "node test/server.test.js && node test/links.test.js",
     "build:web": "node scripts/build-web.js",
     "sync": "node scripts/build-web.js && cap sync android",
     "make-keystore": "node scripts/make-keystore.js",

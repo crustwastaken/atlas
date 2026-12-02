@@ -30,8 +30,14 @@ const store = {
 };
 const UNITS = { km: 'Kilometres', mi: 'Miles' };
 const defaultUnits = /^en-(US|GB|LR)$|^my\b/.test(navigator.language || '') ? 'mi' : 'km';
-const prefs = Object.assign({ theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '' },
+// Navigation position marker (the "puck"): shape and colour, chosen in Settings.
+const MARKERS = { arrow: 'Arrow', dot: 'Dot', car: 'Car' };
+const MARKER_COLOURS = { '#0b57d0': 'Blue', '#0f9d8a': 'Teal', '#7b3fe4': 'Purple', '#e8710a': 'Orange', '#d93070': 'Pink' };
+const prefs = Object.assign({ theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
+  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask' },
   store.get(PREFS_KEY, {}));
+if (!MARKERS[prefs.marker]) prefs.marker = 'arrow';
+if (!MARKER_COLOURS[prefs.markerColour]) prefs.markerColour = '#0b57d0';
 if (!LAYERS[prefs.layer]) prefs.layer = 'standard';
 if (!THEMES[prefs.theme]) prefs.theme = 'system';
 if (!UNITS[prefs.units]) prefs.units = defaultUnits;
@@ -97,6 +103,7 @@ const styleUrl = () => STYLE_BASE + LAYERS[prefs.layer][isDark() ? 'dark' : 'lig
 
 // ---------- map ----------
 let map = null;
+let mapReady = false;
 let appliedStyle = null;
 let styleFailed = false;
 
@@ -130,6 +137,8 @@ function initMap() {
   });
 
   map.on('style.load', addPoiLabelsIfMissing);
+  // map.loaded() is false whenever tiles are loading, so remember the one-time 'load' instead.
+  map.once('load', () => { mapReady = true; });
 
   map.on('click', (e) => {
     if (Date.now() - longPressAt < 800) return;
@@ -399,8 +408,8 @@ function showPlace(place) {
         const r = (data.results || [])[0];
         if (!r) return renderDetails(null, 'No address found nearby.');
         place.address = [r.name, r.address].filter(Boolean).join(', ');
-        if (!isSaved(place)) sheet.title.textContent = r.name;
-        subtitle.textContent = ['Dropped pin', r.address].filter(Boolean).join(' · ');
+        if (!isSaved(place) && !place.fixedName) sheet.title.textContent = r.name;
+        subtitle.textContent = [place.category, r.address].filter(Boolean).join(' · ');
         renderDetails({ address: [r.name, r.address].filter(Boolean).join(', ') },
           null, null, 'Nearest address from OpenStreetMap, via Photon. It may not be exact.');
       })
@@ -561,6 +570,7 @@ function privacySection() {
       ? 'Location is only used when you tap the location button, ask for directions, or navigate. During navigation Atlas keeps using GPS in the background and shows a notification while it does. Atlas never stores your location or keeps a history.'
       : 'Location is only used when you tap the location button, ask for directions, or navigate. Atlas never stores it or keeps a history.'),
     el('p', null, 'Spoken directions use your device’s built-in voice.'),
+    AtlasAPI.native ? el('p', null, 'Links you open in Atlas are read on this device. Only Google short links (maps.app.goo.gl) need a request to Google to find where they point, and Atlas asks first unless you chose “Always”.') : null,
     el('p', null, 'Saved places and settings stay on this device.'),
   );
 }
@@ -641,6 +651,55 @@ function connectionSection() {
   );
 }
 
+// The navigation position marker. Shapes are Atlas's own simple drawings, pointing up (north);
+// the map rotates them to the direction of travel.
+function markerElement(shape = prefs.marker, colour = prefs.markerColour) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs) => {
+    const n = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    return n;
+  };
+  const svg = svgEl('svg', { viewBox: '0 0 40 40', width: '40', height: '40', 'aria-hidden': 'true', class: 'marker-svg' });
+  if (shape === 'dot') {
+    svg.append(
+      svgEl('path', { d: 'M20 2 27 12H13Z', fill: colour, stroke: '#fff', 'stroke-width': '2', 'stroke-linejoin': 'round' }),
+      svgEl('circle', { cx: '20', cy: '22', r: '10', fill: colour, stroke: '#fff', 'stroke-width': '3' }),
+    );
+  } else if (shape === 'car') {
+    svg.append(
+      svgEl('rect', { x: '11', y: '4', width: '18', height: '32', rx: '7', fill: colour, stroke: '#fff', 'stroke-width': '2' }),
+      svgEl('path', { d: 'M14 13q6-4 12 0v5H14Z', fill: 'rgba(255,255,255,.85)' }), // windscreen
+      svgEl('path', { d: 'M14.5 29h11v2.5q-5.5 2-11 0Z', fill: 'rgba(255,255,255,.6)' }), // rear window
+    );
+  } else {
+    svg.append(
+      svgEl('circle', { cx: '20', cy: '20', r: '17', fill: colour, stroke: '#fff', 'stroke-width': '3' }),
+      svgEl('path', { d: 'M20 9 12 27l8-4 8 4Z', fill: '#fff' }),
+    );
+  }
+  return el('div', { class: 'nav-marker' }, svg);
+}
+
+function markerSection() {
+  const preview = el('div', { class: 'marker-preview' });
+  const renderPreview = () => preview.replaceChildren(markerElement());
+  renderPreview();
+  const swatches = el('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Marker colour' });
+  const renderSwatches = () => swatches.replaceChildren(...Object.entries(MARKER_COLOURS).map(([hex, name]) => el('button', {
+    type: 'button', role: 'radio', class: 'swatch', style: `--swatch:${hex}`, 'aria-label': name, title: name,
+    'aria-checked': String(prefs.markerColour === hex),
+    onclick: () => { prefs.markerColour = hex; savePrefs(); renderSwatches(); renderPreview(); },
+  })));
+  renderSwatches();
+  return el('div', { class: 'section' },
+    el('h3', null, 'Navigation marker'),
+    el('div', { class: 'marker-row' }, preview,
+      radioGroup(MARKERS, prefs.marker, (m) => { prefs.marker = m; savePrefs(); renderPreview(); })),
+    swatches,
+  );
+}
+
 const SOURCE_URL = 'https://github.com/crustwastaken/atlas';
 
 // Shows a bundled licence file (copied into the app at build time) as plain text.
@@ -665,8 +724,10 @@ function showSettings() {
       el('h3', null, 'Distance units'),
       radioGroup(UNITS, prefs.units, (u) => { prefs.units = u; savePrefs(); }),
     ),
+    markerSection(),
     AtlasAPI.native ? connectionSection() : null,
     AtlasLocation.native ? locationCheckSection() : null,
+    AtlasLinks.native ? linksSection() : null,
     privacySection(),
     el('div', { class: 'section' },
       el('h3', null, 'Your data'),
@@ -675,7 +736,8 @@ function showSettings() {
         onclick: () => {
           if (!confirm('Delete all saved places and settings from this device? This cannot be undone.')) return;
           saved = []; store.remove(SAVED_KEY); store.remove(PREFS_KEY);
-          Object.assign(prefs, { theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '' });
+          Object.assign(prefs, { theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
+            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask' });
           applyTheme();
           toast('Saved places and settings deleted');
           showSettings(); setTab('settings');
@@ -915,6 +977,129 @@ function setupLocation() {
   });
 }
 
+// ---------- opening links (geo:, Google Maps links, Share → Atlas) ----------
+// The native side (AtlasLinksPlugin.java) delivers links; public/links.js parses them.
+// In a browser, /?link=<url> opens a link the same way (handy for testing and sharing).
+const AtlasLinks = (() => {
+  const cap = window.Capacitor;
+  const P = AtlasAPI.native && cap && cap.registerPlugin ? cap.registerPlugin('AtlasLinks') : null;
+
+  function start() {
+    const go = (link) => whenMapReady(() => open(link));
+    if (P) {
+      P.addListener('link', go);
+      P.takePending().then((r) => { if (r && r.link) go(r.link); }).catch(() => {});
+    } else {
+      const url = new URLSearchParams(location.search).get('link');
+      if (url) go({ kind: 'view', url });
+    }
+  }
+  function whenMapReady(fn) {
+    if (mapReady) fn(); else map.once('load', fn);
+  }
+
+  async function open(link) {
+    if (document.body.dataset.nav) { toast('Finish navigation first', 'End guidance, then open the link again.', 5000); return; }
+    const input = link.kind === 'share' ? link.text : link.url;
+    let parsed = AtlasLinkParser.parse(input, link.subject);
+    if (parsed && parsed.type === 'short') {
+      const label = parsed.label;
+      const full = await expandShort(parsed.url);
+      if (!full) return;
+      parsed = AtlasLinkParser.parse(full);
+      if (parsed && label && parsed.type === 'place' && !parsed.name) parsed.name = label;
+      if (!parsed && label) parsed = { type: 'query', query: label, near: null }; // fall back to the shared name
+    }
+    if (!parsed) { toast('Atlas couldn’t read this link', 'It doesn’t contain a place or route Atlas understands.', 5000); return; }
+    search.close();
+    if (parsed.type === 'place') return openPoint(parsed.lat, parsed.lng, parsed.name);
+    if (parsed.type === 'query') return openQuery(parsed.query, parsed.near);
+    if (parsed.type === 'directions') return openRoute(parsed.to, parsed.mode);
+  }
+
+  function openPoint(lat, lng, name) {
+    map.jumpTo({ center: [lng, lat], zoom: Math.max(map.getZoom(), 16) });
+    showPlace({ id: `${lng.toFixed(6)},${lat.toFixed(6)}`, osm: null, dropped: true, fixedName: !!name,
+      name: name || 'Shared location', category: 'Shared location', lng, lat });
+  }
+
+  function openQuery(query, near) {
+    if (near) map.jumpTo({ center: [near.lng, near.lat], zoom: Math.max(map.getZoom(), 13) });
+    search.open();
+    search.input.value = query;
+    search.schedule();
+    search.run(query);
+  }
+
+  async function openRoute(to, mode) {
+    if (mode && mode !== prefs.mode) { prefs.mode = mode; savePrefs(); }
+    if (to && to.lat !== undefined) return openDirections({ name: to.name || 'Shared location', lng: to.lng, lat: to.lat });
+    // A destination given by name: use the best search match near the map centre.
+    try {
+      const c = map.getCenter();
+      const data = await AtlasAPI.search({ q: to.query, lat: c.lat.toFixed(2), lon: c.lng.toFixed(2) });
+      const best = (data.results || [])[0];
+      if (best) return openDirections(best);
+    } catch { /* fall through to search */ }
+    toast('Choose your destination', `Atlas couldn’t pin down “${to.query}”.`, 5000);
+    openQuery(to.query, null);
+  }
+
+  // Google short links don't contain the place: Google has to be asked where they point.
+  async function expandShort(url) {
+    if (!P) { toast('Short links need the app', 'Open this link in the Atlas Android app.', 5000); return null; }
+    if (prefs.shortLinks !== 'always') {
+      const choice = await askShortLink();
+      if (choice === 'cancel') return null;
+      if (choice === 'always') { prefs.shortLinks = 'always'; savePrefs(); }
+    }
+    toast('Opening link…', null, 3000);
+    try {
+      const r = await P.expandShortLink({ url });
+      return r.url;
+    } catch (e) {
+      toast('Couldn’t open the short link', (e && e.message) || 'Check your connection and try again.', 6000);
+      return null;
+    }
+  }
+
+  function askShortLink() {
+    return new Promise((resolve) => {
+      let answered = false;
+      const answer = (v) => { if (answered) return; answered = true; resolve(v); if (v !== 'cancel') sheet.close(); };
+      sheet.open('link', 'Open a Google short link?', el('div', null,
+        el('p', null, 'This is a short link (maps.app.goo.gl). It doesn’t say which place it is, so Atlas has to ask Google where it points.'),
+        el('p', { class: 'muted' }, 'Google will see that request and your IP address. Atlas only asks Google for the redirect; it doesn’t open Google Maps or send anything else.'),
+        el('div', { class: 'actions' },
+          el('button', { type: 'button', class: 'chip primary', onclick: () => answer('once') }, 'Open it'),
+          el('button', { type: 'button', class: 'chip', onclick: () => answer('always') }, 'Always open short links'),
+          el('button', { type: 'button', class: 'chip', onclick: () => { answer('cancel'); sheet.close(); } }, 'Cancel'),
+        ),
+      ), 'peek', () => answer('cancel'));
+    });
+  }
+
+  return { native: !!P, start, open, openLinkSettings: () => (P ? P.openLinkSettings() : Promise.resolve()) };
+})();
+
+// Settings → Opening links (app only).
+function linksSection() {
+  return el('div', { class: 'section' },
+    el('h3', null, 'Opening links'),
+    el('p', null, 'To open a place from Google Maps, tap Share in Google Maps and choose Atlas. Map links from other apps (geo: links) can open in Atlas too.'),
+    el('p', null, 'To open Google Maps web links straight in Atlas, turn on its supported links in Android’s “Open by default” settings.'),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'chip', onclick: () => AtlasLinks.openLinkSettings() }, 'Open by default settings')),
+    el('p', { class: 'muted small' }, prefs.shortLinks === 'always'
+      ? 'Google short links (maps.app.goo.gl) open without asking. Atlas asks Google where each one points.'
+      : 'Atlas asks before opening Google short links (maps.app.goo.gl), because Google has to be asked where they point.'),
+    prefs.shortLinks === 'always' ? el('button', {
+      type: 'button', class: 'chip',
+      onclick: () => { prefs.shortLinks = 'ask'; savePrefs(); showSettings(); toast('Atlas will ask before opening short links'); },
+    }, 'Ask before opening short links') : null,
+  );
+}
+
 // ---------- start ----------
 darkQuery.addEventListener('change', () => { if (prefs.theme === 'system') applyTheme(); });
 
@@ -924,4 +1109,5 @@ if (typeof maplibregl === 'undefined') {
   initMap();
   applyTheme();
   setupLocation();
+  AtlasLinks.start();
 }

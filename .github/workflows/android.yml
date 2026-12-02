@@ -41,14 +41,19 @@ jobs:
 
       - name: Version
         id: version
+        # The version numbers themselves come from package.json (see android/app/build.gradle).
         run: |
+          VERSION="$(node -p "require('./package.json').version")"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            NAME="${GITHUB_REF_NAME#v}"
+            if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $VERSION. Bump package.json first."
+              exit 1
+            fi
+            NAME="$VERSION"
           else
-            NAME="$(node -p "require('./package.json').version")-build.${GITHUB_RUN_NUMBER}"
+            echo "ATLAS_VERSION_SUFFIX=-build.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+            NAME="$VERSION-build.${GITHUB_RUN_NUMBER}"
           fi
-          echo "ATLAS_VERSION_NAME=$NAME" >> "$GITHUB_ENV"
-          echo "ATLAS_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
       # Secrets are not available to pull requests from forks; those get a debug build instead.

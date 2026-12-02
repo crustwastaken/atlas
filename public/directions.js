@@ -626,7 +626,7 @@ function spokenDistance(m) {
 
 function drawPuck(lngLat, heading) {
   if (!nav.puck) {
-    nav.puck = new maplibregl.Marker({ element: el('div', { class: 'nav-puck' }, icon('arrow')), rotationAlignment: 'map' })
+    nav.puck = new maplibregl.Marker({ element: markerElement(), rotationAlignment: 'map' })
       .setLngLat(lngLat).addTo(map);
   }
   nav.puck.setLngLat(lngLat);
