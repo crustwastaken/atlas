@@ -380,8 +380,7 @@ function renderDirections() {
     dir.routes.map((r, i) => el('div', { class: 'route-option', 'data-selected': String(i === dir.selected) },
       el('button', { type: 'button', class: 'route-pick', 'aria-pressed': String(i === dir.selected), onclick: () => selectRoute(i) },
         el('strong', null, fmtDuration(r.duration)),
-        el('span', null, [fmtDistance(r.distance), i === 0 ? 'Best route' : null, r.toll ? 'Tolls' : null, r.ferry ? 'Ferry' : null]
-          .filter(Boolean).join(' · '))),
+        el('span', { class: 'route-meta' }, routeMeta(r, i))),
       i === dir.selected ? el('button', {
         type: 'button', class: 'chip primary', disabled: !canNavigate, onclick: startNavigation,
         title: canNavigate ? null : 'Live guidance needs your location as the start',
@@ -416,7 +415,7 @@ function renderDirections() {
 const nav = {
   active: false, route: null, cum: [], total: 0, stopWatch: null,
   following: true, offCount: 0, lastReroute: 0, rerouting: false, spoken: new Set(),
-  segIndex: 0, puck: null, arrived: false, lastFix: null,
+  segIndex: 0, puck: null, arrived: false, lastFix: null, summary: null, summaryTimer: null,
   ui: {
     banner: $('#nav-banner'), arrow: $('#nav-arrow'), dist: $('#nav-dist'), text: $('#nav-text'),
     bar: $('#nav-bar'), eta: $('#nav-eta'), remaining: $('#nav-remaining'),
@@ -441,6 +440,8 @@ function startNavigation() {
   if (!route || !dir.origin || !dir.origin.isMe) return;
   nav.active = true;
   nav.arrived = false;
+  clearInterval(nav.summaryTimer);
+  nav.summaryTimer = setInterval(refreshSummary, 30000);
   nav.following = true;
   nav.lastFix = null;
   setNavRoute(route);
@@ -468,6 +469,9 @@ function startNavigation() {
 function stopNavigation() {
   if (!nav.active) return;
   nav.active = false;
+  clearInterval(nav.summaryTimer);
+  nav.summaryTimer = null;
+  nav.summary = null;
   if (nav.stopWatch) nav.stopWatch();
   nav.stopWatch = null;
   if (nav.puck) { nav.puck.remove(); nav.puck = null; }
@@ -583,10 +587,37 @@ function showInstruction(m, distance) {
   nav.ui.dist.textContent = distance === null || distance === undefined ? '' : fmtDistance(distance);
   nav.ui.text.textContent = m.text;
 }
+// Route option detail line: "3.7 km · Arrive 4:49 PM · Best route".
+function routeMeta(r, i) {
+  return [fmtDistance(r.distance), `Arrive ${arrivalClock(r.duration)}`, i === 0 ? 'Best route' : null,
+    r.toll ? 'Tolls' : null, r.ferry ? 'Ferry' : null].filter(Boolean).join(' · ');
+}
+// Keep the planner's arrival times current while it's open (text only, so scroll position stays).
+setInterval(() => {
+  if (!dir.body || nav.active) return;
+  dir.body.querySelectorAll('.route-meta').forEach((span, i) => {
+    if (dir.routes[i]) span.textContent = routeMeta(dir.routes[i], i);
+  });
+}, 60000);
+
+// Bottom bar: "Arrive 4:49 PM" with "7 min · 3.7 km" underneath. The latest values are kept so
+// the arrival time can be refreshed while standing still (see refreshSummary).
 function updateSummary(remaining, seconds) {
-  nav.ui.eta.textContent = seconds > 0 ? `${fmtDuration(seconds)}` : 'Arrived';
-  nav.ui.remaining.textContent = seconds > 0
-    ? `${fmtDistance(remaining)} · arrive ${fmtClock(new Date(Date.now() + seconds * 1000))}` : '';
+  nav.summary = { remaining, seconds };
+  if (!(seconds > 0)) {
+    nav.ui.eta.textContent = 'Arrived';
+    nav.ui.remaining.textContent = '';
+    return;
+  }
+  nav.ui.eta.textContent = `Arrive ${arrivalClock(seconds)}`;
+  nav.ui.remaining.textContent = `${fmtDuration(seconds)} · ${fmtDistance(remaining)}`;
+}
+const arrivalClock = (seconds) => fmtClock(new Date(Date.now() + seconds * 1000));
+
+// Without new GPS fixes (e.g. stopped at lights) the remaining time stays the same, so the
+// arrival time has to move later as the clock runs.
+function refreshSummary() {
+  if (nav.active && !nav.arrived && nav.summary) updateSummary(nav.summary.remaining, nav.summary.seconds);
 }
 function spokenDistance(m) {
   const t = fmtDistance(m);
