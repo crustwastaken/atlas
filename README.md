@@ -1,6 +1,9 @@
 # Atlas
 
-A privacy-first map app for Android, built on **OpenStreetMap** data. No ads, no analytics, no accounts.
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/crustwastaken/atlas)](https://github.com/crustwastaken/atlas/releases/latest)
+
+A privacy-first map app for Android, built on **OpenStreetMap** data. No ads, no analytics, no accounts. Free and open source under the GPL-3.0.
 
 It comes in two forms from the same code:
 
@@ -134,6 +137,20 @@ Whether they also see your IP address depends on how you connect:
 **Saved places and settings** stay on your device. Settings → "Delete saved places and settings" removes them.
 
 **Voice:** spoken directions use your phone's text-to-speech engine.
+
+## How Atlas is made
+
+Atlas is designed, tested and maintained by [@crustwastaken](https://github.com/crustwastaken), with Claude (Anthropic's AI) helping to write the code. Every change is reviewed and tested on a real phone before release, and commits written with AI help say so in their history.
+
+## Licence
+
+Atlas is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version**. See [`LICENSE`](LICENSE).
+
+Atlas is distributed in the hope that it will be useful, but **without any warranty**; without even the implied warranty of merchantability or fitness for a particular purpose. Don't rely on it as your only means of navigation, and always follow road signs and local conditions.
+
+**Additional permission (GNU GPL version 3, section 7):** if you modify Atlas, or any covered work, by linking or combining it with Google Play services libraries (or a modified version of those libraries), containing parts covered by the terms of their licence, the licensors of Atlas grant you additional permission to convey the resulting work. The Android builds published here use Google Play services Location; the rest of Atlas does not depend on it.
+
+Third-party components and their licences are listed in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), and in the app under Settings → Open-source licences.
 
 ## Attribution
 

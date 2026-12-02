@@ -641,6 +641,20 @@ function connectionSection() {
   );
 }
 
+const SOURCE_URL = 'https://github.com/crustwastaken/atlas';
+
+// Shows a bundled licence file (copied into the app at build time) as plain text.
+function showLicenceText(title, url) {
+  const pre = el('pre', { class: 'licence-text' }, 'Loading…');
+  sheet.open('licence', title, el('div', null,
+    el('button', { type: 'button', class: 'chip', onclick: () => { showSettings(); setTab('settings'); } }, '← Settings'),
+    pre), 'full');
+  fetch(url, { cache: 'no-store' })
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status))))
+    .then((text) => { pre.textContent = text; })
+    .catch(() => { pre.textContent = `Couldn’t open this file. It is also available at ${SOURCE_URL}`; });
+}
+
 function showSettings() {
   const content = el('div', null,
     el('div', { class: 'section' },
@@ -671,6 +685,15 @@ function showSettings() {
     el('div', { class: 'section' },
       el('h3', null, 'About'),
       el('p', { class: 'muted' }, 'Map data © OpenStreetMap contributors. Tiles by OpenFreeMap. Rendering by MapLibre GL JS.'),
+    ),
+    el('div', { class: 'section' },
+      el('h3', null, 'Open-source licences'),
+      el('p', null, 'Atlas is free software: you can share and change it under the GNU General Public License v3.0 or later.'),
+      el('p', null, el('a', { href: SOURCE_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Source code on GitHub')),
+      el('div', { class: 'actions' },
+        el('button', { type: 'button', class: 'chip', onclick: () => showLicenceText('Atlas licence (GPL-3.0)', 'licenses/LICENSE.txt') }, 'Atlas licence'),
+        el('button', { type: 'button', class: 'chip', onclick: () => showLicenceText('Third-party notices', 'licenses/THIRD_PARTY_NOTICES.txt') }, 'Third-party notices'),
+      ),
     ),
   );
   sheet.open('settings', 'Settings', content, 'full');

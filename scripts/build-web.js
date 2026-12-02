@@ -21,4 +21,8 @@ for (const [from, to] of vendor) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.copyFileSync(path.join(ROOT, 'node_modules', from), dest);
 }
+// Licence texts shown in Settings → Open-source licences.
+fs.mkdirSync(path.join(OUT, 'licenses'), { recursive: true });
+fs.copyFileSync(path.join(ROOT, 'LICENSE'), path.join(OUT, 'licenses', 'LICENSE.txt'));
+fs.copyFileSync(path.join(ROOT, 'THIRD_PARTY_NOTICES.md'), path.join(OUT, 'licenses', 'THIRD_PARTY_NOTICES.txt'));
 console.log('Built www/');

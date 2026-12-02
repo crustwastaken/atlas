@@ -125,6 +125,7 @@ body[data-sheet="full"] .locate-fab { opacity: 0; pointer-events: none; }
 .sheet-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 24px; touch-action: pan-y; }
 
 .muted { color: var(--muted); }
+.licence-text { margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, monospace; color: var(--text); }
 .check-results { margin-top: 10px; display: grid; gap: 6px; }
 .check-line { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
 .check-line span { color: var(--muted); }

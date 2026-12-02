@@ -19,6 +19,13 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.map': 'application/json',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+// Licence texts shown in Settings → Open-source licences (the app build copies the same files).
+const LICENCE_FILES = {
+  '/licenses/LICENSE.txt': path.join(ROOT, 'LICENSE'),
+  '/licenses/THIRD_PARTY_NOTICES.txt': path.join(ROOT, 'THIRD_PARTY_NOTICES.md'),
 };
 
 // Only map data from OpenFreeMap leaves the device; everything else is same-origin.
@@ -77,7 +84,7 @@ const server = http.createServer((req, res) => {
     if (req.method !== 'GET') return send(res, 405, 'Method not allowed', 'text/plain');
     return handleApi(API[pathname], url, res);
   }
-  const file = resolve(pathname);
+  const file = LICENCE_FILES[pathname] || resolve(pathname);
   if (!file) return send(res, 403, 'Forbidden', 'text/plain');
   fs.readFile(file, (err, data) => {
     if (err) return send(res, 404, 'Not found', 'text/plain');

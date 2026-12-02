@@ -11,6 +11,10 @@ server.listen(0, async () => {
     assert.match(home.headers.get('content-security-policy'), /connect-src 'self' https:\/\/tiles\.openfreemap\.org/);
     assert.strictEqual((await fetch(base + '/vendor/maplibre/maplibre-gl.js')).status, 200);
     assert.strictEqual((await fetch(base + '/app.js')).status, 200);
+    const licence = await fetch(base + '/licenses/LICENSE.txt');
+    assert.strictEqual(licence.status, 200);
+    assert.match(await licence.text(), /GNU GENERAL PUBLIC LICENSE\s+Version 3/);
+    assert.strictEqual((await fetch(base + '/licenses/THIRD_PARTY_NOTICES.txt')).status, 200);
     assert.notStrictEqual((await fetch(base + '/%2e%2e/server.js')).status, 200);
     assert.notStrictEqual((await fetch(base + '/vendor/maplibre/%2e%2e/package.json')).status, 200);
     // Input validation happens before any upstream request.

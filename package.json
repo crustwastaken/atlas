@@ -2,13 +2,15 @@
   "name": "atlas",
   "version": "0.5.4",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "description": "Privacy-first map app using OpenStreetMap data",
   "scripts": {
     "start": "node server.js",
     "test": "node test/server.test.js",
     "build:web": "node scripts/build-web.js",
     "sync": "node scripts/build-web.js && cap sync android",
-    "make-keystore": "node scripts/make-keystore.js"
+    "make-keystore": "node scripts/make-keystore.js",
+    "notices": "node scripts/make-notices.js"
   },
   "engines": {
     "node": ">=20"
