@@ -157,15 +157,39 @@ const AtlasLocation = (() => {
     } catch { /* fall through; getLocation reports DENIED if needed */ }
   }
 
+  // If Location or Google Location Accuracy (Wi-Fi/mast positioning) is off, show Google's
+  // one-tap dialog to turn it on, as Google Maps does. Asked at most once per app session, and
+  // only when the app actually needs a position. Without it, indoor positioning can't work.
+  let accuracyPromise = null;
+  function ensureAccuracy() {
+    if (!P) return Promise.resolve(null);
+    if (!accuracyPromise) {
+      accuracyPromise = (async () => {
+        const d = await diagnostics();
+        if (!d || d.error || (d.locationOn && d.networkProvider)) return d;
+        try { return await P.requestAccuracy(); } catch { return d; }
+      })();
+    }
+    return accuracyPromise;
+  }
+  // True when Wi-Fi/mast positioning is known to be unavailable (so indoor fixes will fail).
+  async function accuracyOff() {
+    const d = await diagnostics();
+    return !!(d && !d.error && d.locationOn && !d.networkProvider);
+  }
+
   // One position. `precise: false` lets Android answer from Wi-Fi / masts or its last known
   // position, which works indoors and is usually instant (as Google Maps does first).
   async function getCurrent({ precise = true, timeout = 20000, maximumAge = 10000 } = {}) {
     if (P) {
       await ensurePermission();
+      await ensureAccuracy();
       try {
         return toPosition(await P.getLocation({ precise, timeout, maximumAge }));
       } catch (e) {
-        throw toError(e);
+        const err = toError(e);
+        if (err.code === 3 && await accuracyOff()) err.code = 'accuracy';
+        throw err;
       }
     }
     return new Promise((resolve, reject) => {
@@ -206,18 +230,23 @@ const AtlasLocation = (() => {
     };
     const fail = (err) => { if (!stopped) onErr(err); };
 
-    getCurrent({ precise: false, timeout: 10000, maximumAge: 2 * 60 * 1000 }).then(deliver, (e) => {
+    const quick = () => getCurrent({ precise: false, timeout: 10000, maximumAge: 2 * 60 * 1000 }).then(deliver, (e) => {
       if (e.code === 1 || e.code === 'off') fail(e);
     });
 
     if (P) {
       (async () => {
+        // Permission and the accuracy dialog come first, so the watch starts with the final settings.
         await ensurePermission();
+        await ensureAccuracy();
+        if (stopped) return;
+        quick();
         listener = await P.addListener('location', (r) => deliver(toPosition(r)));
         if (stopped) { listener.remove(); return; }
         try { await P.startWatch(); } catch (e) { fail(toError(e)); }
       })();
     } else if ('geolocation' in navigator) {
+      quick();
       webId = navigator.geolocation.watchPosition(deliver, (e) => {
         const err = toError(e);
         if (err.code !== 3) fail(err);
@@ -226,7 +255,7 @@ const AtlasLocation = (() => {
 
     const slowTimer = setTimeout(async () => {
       if (stopped || last) return;
-      fail({ code: 3, detail: await diagnosticsText() });
+      fail({ code: (await accuracyOff()) ? 'accuracy' : 3, detail: await diagnosticsText() });
     }, 20000);
 
     return () => {
@@ -258,6 +287,8 @@ const AtlasLocation = (() => {
   return {
     available: () => !!P || 'geolocation' in navigator, native: !!P,
     getCurrent, getBest, watch, diagnostics, diagnosticsText,
+    // Always shows the dialog if needed (used by Settings → Location check).
+    requestAccuracy: () => (P ? P.requestAccuracy().catch(() => null) : Promise.resolve(null)),
   };
 })();
 
@@ -265,6 +296,7 @@ const AtlasLocation = (() => {
 function locationErrorText(code) {
   if (code === 1) return 'Location permission is off for Atlas. You can turn it on in Android Settings → Apps → Atlas → Permissions.';
   if (code === 'off') return 'Location is switched off. Turn on Location in your phone’s quick settings.';
+  if (code === 'accuracy') return 'Google Location Accuracy is off, so Atlas can only use GPS, which rarely works indoors. Go near a window or outdoors, or turn it on in Settings → Location check.';
   if (code === 3) return 'Android hasn’t provided a position yet. Settings → Location check shows what your phone reports.';
   return 'Your device couldn’t provide a location.';
 }

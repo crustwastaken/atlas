@@ -582,6 +582,15 @@ function locationCheckSection() {
       line('GPS provider', yn(d.gpsProvider));
       line('Network (Wi-Fi/mast) provider', yn(d.networkProvider));
       line('Android version (API)', String(d.android));
+      if (!d.locationOn || !d.networkProvider) {
+        out.append(el('p', { class: 'muted small' }, d.locationOn
+          ? 'Google Location Accuracy is off, so indoor positioning can’t work.'
+          : 'Location is switched off.'));
+        out.append(el('button', {
+          type: 'button', class: 'chip primary',
+          onclick: async () => { await AtlasLocation.requestAccuracy(); run(); },
+        }, d.locationOn ? 'Turn on location accuracy' : 'Turn on location'));
+      }
     } else if (d && d.error) {
       line('Diagnostics', d.error);
     }
@@ -870,8 +879,11 @@ function setupLocation() {
       }
     }, (err) => {
       const detail = err.detail ? ` (${err.detail})` : '';
-      if (err.code === 3) { // keep waiting; the watch restarts itself
-        if (!warnedSlow) { warnedSlow = true; toast('Still looking for you…', locationErrorText(3) + detail, 8000); }
+      if (err.code === 3 || err.code === 'accuracy') { // keep waiting: GPS may still get a fix
+        if (!warnedSlow) {
+          warnedSlow = true;
+          toast('Still looking for you…', locationErrorText(err.code) + (err.code === 3 ? detail : ''), 9000);
+        }
         return;
       }
       stop();

@@ -2,6 +2,7 @@ package app.atlas.maps;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.location.Location;
@@ -13,6 +14,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.IntentSenderRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import androidx.core.location.LocationManagerCompat;
 
@@ -24,12 +28,16 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.google.android.gms.common.ConnectionResult;
 import com.google.android.gms.common.GoogleApiAvailability;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.ResolvableApiException;
 import com.google.android.gms.location.CurrentLocationRequest;
 import com.google.android.gms.location.FusedLocationProviderClient;
 import com.google.android.gms.location.LocationCallback;
 import com.google.android.gms.location.LocationRequest;
 import com.google.android.gms.location.LocationResult;
 import com.google.android.gms.location.LocationServices;
+import com.google.android.gms.location.LocationSettingsRequest;
+import com.google.android.gms.location.LocationSettingsStatusCodes;
 import com.google.android.gms.location.Priority;
 import com.google.android.gms.tasks.CancellationTokenSource;
 
@@ -60,10 +68,79 @@ public class AtlasLocationPlugin extends Plugin {
     private LocationCallback fusedCallback;
     private final List<LocationListener> managerListeners = new ArrayList<>();
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private ActivityResultLauncher<IntentSenderRequest> settingsLauncher;
+    private PluginCall pendingSettingsCall;
 
     @Override
     public void load() {
         fused = LocationServices.getFusedLocationProviderClient(getContext());
+        // Must be registered while the activity is being created (plugins load in onCreate).
+        settingsLauncher = getActivity().registerForActivityResult(
+            new ActivityResultContracts.StartIntentSenderForResult(),
+            result -> {
+                PluginCall call = pendingSettingsCall;
+                pendingSettingsCall = null;
+                if (call == null) return;
+                JSObject o = settingsStatus();
+                o.put("dialogShown", true);
+                o.put("accepted", result.getResultCode() == Activity.RESULT_OK);
+                call.resolve(o);
+            }
+        );
+    }
+
+    private JSObject settingsStatus() {
+        JSObject o = new JSObject();
+        o.put("locationOn", locationOn());
+        o.put("networkProvider", providerOn(LocationManager.NETWORK_PROVIDER));
+        o.put("gpsProvider", providerOn(LocationManager.GPS_PROVIDER));
+        return o;
+    }
+
+    // ---------- Google's "turn on location / location accuracy" dialog ----------
+
+    /**
+     * If Location or Google Location Accuracy is off, shows Google's standard one-tap dialog to turn
+     * it on (the same one Google Maps uses). Resolves with the settings afterwards; never rejects.
+     */
+    @PluginMethod
+    public void requestAccuracy(final PluginCall call) {
+        if (!playServices() || settingsLauncher == null) {
+            JSObject o = settingsStatus();
+            o.put("dialogShown", false);
+            o.put("reason", "no Google Play services");
+            call.resolve(o);
+            return;
+        }
+        LocationRequest request = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10000L).build();
+        LocationSettingsRequest settings = new LocationSettingsRequest.Builder()
+            .addLocationRequest(request)
+            .setAlwaysShow(true)
+            .build();
+        LocationServices.getSettingsClient(getContext()).checkLocationSettings(settings).addOnCompleteListener(task -> {
+            try {
+                task.getResult(ApiException.class);
+                JSObject o = settingsStatus();
+                o.put("dialogShown", false);
+                call.resolve(o);
+            } catch (ApiException e) {
+                if (e.getStatusCode() == LocationSettingsStatusCodes.RESOLUTION_REQUIRED && e instanceof ResolvableApiException) {
+                    try {
+                        pendingSettingsCall = call;
+                        IntentSenderRequest dialog =
+                            new IntentSenderRequest.Builder(((ResolvableApiException) e).getResolution()).build();
+                        settingsLauncher.launch(dialog);
+                        return;
+                    } catch (Exception launchError) {
+                        pendingSettingsCall = null;
+                    }
+                }
+                JSObject o = settingsStatus();
+                o.put("dialogShown", false);
+                o.put("reason", "settings status " + e.getStatusCode());
+                call.resolve(o);
+            }
+        });
     }
 
     // ---------- helpers ----------

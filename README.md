@@ -24,7 +24,9 @@ It comes in two forms from the same code:
 
 1. Open the repository's **Releases** page and download `atlas-<version>.apk`.
 2. On your phone, open the file and allow "Install unknown apps" for your browser or file manager when Android asks.
-3. On first navigation, Atlas asks for location access. Choose **While using the app**. During navigation, Android shows a notification while Atlas uses GPS in the background.
+3. The first time Atlas needs your location, it asks for location access. Choose **While using the app**. During navigation, Android shows a notification while Atlas uses GPS in the background.
+
+> **Can't find your location indoors?** Atlas needs **Google Location Accuracy** for indoor positioning. If it's off, Atlas offers Google's one-tap "turn on" pop-up the first time it looks for you. You can also turn it on in Settings → Location → Location services → Google Location Accuracy, or in Atlas under Settings → Location check. Without it, Android only gives apps GPS, which rarely works indoors.
 
 Updates are installed the same way. They must be signed with the same key, which the release workflow does automatically.
 
