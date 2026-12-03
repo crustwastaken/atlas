@@ -9,6 +9,12 @@ const LAYERS = {
   bright: { label: 'Bright', hint: 'Detailed, colourful', light: 'bright', dark: 'bright' },
   positron: { label: 'Light grey', hint: 'Low-contrast background', light: 'positron', dark: 'positron' },
   fiord: { label: 'Night', hint: 'Dark blue', light: 'fiord', dark: 'fiord' },
+  // Satellite imagery under the roads and labels of the dark style (light text reads well on
+  // photos). EOX Sentinel-2 by default; sharp MapTiler imagery with the user's own key.
+  satellite: {
+    label: 'Satellite', light: 'dark', dark: 'dark', satellite: true,
+    get hint() { return prefs.maptiler ? 'Sharp imagery from MapTiler (your key)' : '10 m imagery from EOX, blurry up close'; },
+  },
 };
 const THEMES = { system: 'Match device', light: 'Light', dark: 'Dark' };
 const PREFS_KEY = 'atlas.prefs.v1';
@@ -34,7 +40,7 @@ const defaultUnits = /^en-(US|GB|LR)$|^my\b/.test(navigator.language || '') ? 'm
 const MARKERS = { arrow: 'Arrow', dot: 'Dot', car: 'Car' };
 const MARKER_COLOURS = { '#0b57d0': 'Blue', '#0f9d8a': 'Teal', '#7b3fe4': 'Purple', '#e8710a': 'Orange', '#d93070': 'Pink' };
 const prefs = Object.assign({ theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
-  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask' },
+  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null },
   store.get(PREFS_KEY, {}));
 if (!MARKERS[prefs.marker]) prefs.marker = 'arrow';
 if (!MARKER_COLOURS[prefs.markerColour]) prefs.markerColour = '#0b57d0';
@@ -107,20 +113,64 @@ let mapReady = false;
 let appliedStyle = null;
 let styleFailed = false;
 
+// What the map currently shows: the style URL plus the satellite source, because Satellite and
+// dark Standard share the same base style and still need a reload when switching between them.
+const styleKey = () => styleUrl() + (LAYERS[prefs.layer].satellite ? (prefs.maptiler ? '|sat:maptiler' : '|sat:eox') : '');
+
 function updateMapStyle() {
   if (!map) return;
-  const url = styleUrl();
-  if (url === appliedStyle) return;
-  appliedStyle = url;
+  const key = styleKey();
+  if (key === appliedStyle) return;
+  appliedStyle = key;
   styleFailed = false;
-  map.setStyle(url, { diff: false });
+  map.setStyle(styleUrl(), { diff: false });
+}
+
+// ---------- satellite imagery ----------
+const EOX_YEAR = 2025;
+function satelliteSource() {
+  const mt = prefs.maptiler;
+  if (mt) {
+    return {
+      type: 'raster', tiles: [mt.tiles], tileSize: mt.tileSize, minzoom: mt.minzoom, maxzoom: mt.maxzoom,
+      attribution: '<a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">© MapTiler</a> '
+        + '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>',
+    };
+  }
+  return {
+    type: 'raster', tileSize: 256, maxzoom: 15,
+    tiles: [`https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${EOX_YEAR}_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg`],
+    attribution: `<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless ${EOX_YEAR}</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${EOX_YEAR})`,
+  };
+}
+
+// Puts the imagery at the bottom and hides the style's area fills (land, water, parks, buildings)
+// so the photo shows through, keeping roads, boundaries and labels on top.
+function addSatelliteIfWanted() {
+  document.body.classList.toggle('maptiler-on', !!(LAYERS[prefs.layer].satellite && prefs.maptiler));
+  if (!LAYERS[prefs.layer].satellite || map.getSource('atlas-satellite')) return;
+  const layers = map.getStyle().layers;
+  map.addSource('atlas-satellite', satelliteSource());
+  const firstAboveBackground = layers.find((l) => l.type !== 'background');
+  map.addLayer({ id: 'atlas-satellite', type: 'raster', source: 'atlas-satellite',
+    paint: { 'raster-fade-duration': 150 } }, firstAboveBackground && firstAboveBackground.id);
+  for (const l of layers) {
+    if (l.type === 'fill' || l.type === 'fill-extrusion') map.setLayoutProperty(l.id, 'visibility', 'none');
+    // Roads: the dark style draws them as solid dark bands, which hide the photo. Show them as
+    // thin, see-through light lines instead (major roads slightly warmer), like a hybrid map.
+    if (l.type === 'line' && l['source-layer'] === 'transportation') {
+      map.setPaintProperty(l.id, 'line-color', ['match', ['get', 'class'],
+        ['motorway', 'trunk', 'primary'], '#ffe9a8', '#ffffff']);
+      map.setPaintProperty(l.id, 'line-opacity', /casing/i.test(l.id) ? 0 : 0.35);
+    }
+  }
 }
 
 function initMap() {
-  appliedStyle = styleUrl();
+  appliedStyle = styleKey();
   map = new maplibregl.Map({
     container: 'map',
-    style: appliedStyle,
+    style: styleUrl(),
     // Neutral default view; no IP geolocation lookup.
     center: [-0.1276, 51.5072],
     zoom: 12,
@@ -136,6 +186,7 @@ function initMap() {
     console.warn(e && e.error);
   });
 
+  map.on('style.load', addSatelliteIfWanted);
   map.on('style.load', addPoiLabelsIfMissing);
   // map.loaded() is false whenever tiles are loading, so remember the one-time 'load' instead.
   map.once('load', () => { mapReady = true; });
@@ -161,7 +212,7 @@ function addPoiLabelsIfMissing() {
     (layers.find((l) => l['source-layer']) || {}).source;
   const fontLayer = layers.find((l) => l.type === 'symbol' && l.layout && Array.isArray(l.layout['text-font']));
   if (!sourceId || !fontLayer) return;
-  const dark = prefs.layer === 'fiord' || (prefs.layer === 'standard' && isDark());
+  const dark = prefs.layer === 'fiord' || prefs.layer === 'satellite' || (prefs.layer === 'standard' && isDark());
   map.addLayer({
     id: 'atlas-poi-labels',
     type: 'symbol',
@@ -564,6 +615,7 @@ function privacySection() {
     el('h3', null, 'Privacy'),
     el('p', null, 'Atlas has no ads, analytics, accounts or tracking.'),
     el('p', null, 'Map images come straight from OpenFreeMap (tiles.openfreemap.org), which sees your IP address and which areas of the map you view.'),
+    el('p', null, 'Satellite view (only when you choose it) loads imagery straight from EOX (tiles.maps.eox.at), or from MapTiler (api.maptiler.com) with your own key. That provider sees your IP address and the areas you view; MapTiler also sees your key.'),
     el('p', null, `Searches, place details and directions go ${route} to Photon (photon.komoot.io), Nominatim (nominatim.openstreetmap.org) and Valhalla (valhalla1.openstreetmap.de). ${ipNote}`),
     el('p', null, 'They see your search text, the map centre rounded to about 1 km, the places you open, the spot where you drop a pin (to find its address), and the exact start and end of each route. During guidance, Valhalla also sees your position whenever you leave the route and Atlas asks for a new one.'),
     el('p', null, AtlasAPI.native
@@ -681,6 +733,80 @@ function markerElement(shape = prefs.marker, colour = prefs.markerColour) {
   return el('div', { class: 'nav-marker' }, svg);
 }
 
+// Checks a MapTiler key and reads the satellite tileset's details (tile address, size, zooms),
+// so nothing about MapTiler's tiles is guessed. Throws an Error with a readable message.
+async function connectMapTiler(rawKey) {
+  const key = String(rawKey || '').trim();
+  if (!/^[A-Za-z0-9_-]{10,80}$/.test(key)) throw new Error('That doesn’t look like a MapTiler API key.');
+  let res;
+  try {
+    res = await fetch(`https://api.maptiler.com/tiles/satellite-v4/tiles.json?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+  } catch {
+    throw new Error('Couldn’t reach MapTiler. Check your connection.');
+  }
+  if (res.status === 401 || res.status === 403) throw new Error('MapTiler didn’t accept this key.');
+  if (!res.ok) throw new Error(`MapTiler returned an error (${res.status}).`);
+  const info = await res.json();
+  let tiles = (info.tiles || [])[0];
+  if (!tiles || !/^https:\/\/[^\s]+\{z\}[^\s]*$/.test(tiles)) throw new Error('MapTiler sent an unexpected tile address.');
+  if (!/[?&]key=/.test(tiles)) tiles += `${tiles.includes('?') ? '&' : '?'}key=${encodeURIComponent(key)}`;
+  const minzoom = Number.isFinite(info.minzoom) ? info.minzoom : 0;
+  const maxzoom = Number.isFinite(info.maxzoom) ? info.maxzoom : 20;
+  // Tile size isn't in TileJSON: measure one tile.
+  let tileSize = 512;
+  try {
+    const z = Math.max(minzoom, 2);
+    const blob = await fetch(tiles.replace('{z}', z).replace('{x}', 2).replace('{y}', 1)).then((r) => (r.ok ? r.blob() : Promise.reject()));
+    const img = await createImageBitmap(blob);
+    tileSize = img.width >= 512 ? 512 : 256;
+  } catch { /* keep the default */ }
+  return { tiles, tileSize, minzoom, maxzoom };
+}
+
+function satelliteSection() {
+  const status = el('p', { class: 'muted small' });
+  const useNow = el('button', { type: 'button', class: 'chip', onclick: () => {
+    prefs.layer = 'satellite'; savePrefs(); updateMapStyle(); sheet.close(); toast('Satellite view on');
+  } }, 'Show satellite now');
+
+  if (prefs.maptiler) {
+    return el('div', { class: 'section' },
+      el('h3', null, 'Satellite imagery'),
+      el('p', null, 'Sharp satellite imagery from MapTiler, using your own key. Switch views in the Layers menu.'),
+      el('div', { class: 'actions' }, useNow,
+        el('button', { type: 'button', class: 'chip', onclick: () => {
+          prefs.maptiler = null; savePrefs(); updateMapStyle(); showSettings(); toast('MapTiler key removed', 'Satellite view now uses EOX imagery.');
+        } }, 'Remove key')),
+    );
+  }
+
+  const input = el('input', { type: 'text', class: 'text-input', placeholder: 'MapTiler API key', 'aria-label': 'MapTiler API key',
+    autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const save = el('button', { type: 'button', class: 'chip primary', onclick: async () => {
+    save.disabled = true;
+    status.textContent = 'Checking the key with MapTiler…';
+    try {
+      prefs.maptiler = await connectMapTiler(input.value);
+      savePrefs();
+      updateMapStyle();
+      showSettings();
+      toast('MapTiler connected', 'Satellite view now uses sharp imagery.');
+    } catch (e) {
+      status.textContent = e.message;
+      save.disabled = false;
+    }
+  } }, 'Connect');
+  return el('div', { class: 'section' },
+    el('h3', null, 'Satellite imagery'),
+    el('p', null, 'Satellite view (in the Layers menu) uses free 10 m imagery from EOX: good for cities, coasts and countryside, blurry at street level.'),
+    el('p', null, 'For sharp imagery, connect your own free MapTiler key. MapTiler’s free plan is for personal, non-commercial use.'),
+    el('div', { class: 'field-row' }, input, save),
+    status,
+    el('p', null, el('a', { href: 'https://cloud.maptiler.com/account/keys/', target: '_blank', rel: 'noopener noreferrer' }, 'Get a free MapTiler key')),
+    el('div', { class: 'actions' }, useNow),
+  );
+}
+
 function markerSection() {
   const preview = el('div', { class: 'marker-preview' });
   const renderPreview = () => preview.replaceChildren(markerElement());
@@ -725,6 +851,7 @@ function showSettings() {
       radioGroup(UNITS, prefs.units, (u) => { prefs.units = u; savePrefs(); }),
     ),
     markerSection(),
+    satelliteSection(),
     AtlasAPI.native ? connectionSection() : null,
     AtlasLocation.native ? locationCheckSection() : null,
     AtlasLinks.native ? linksSection() : null,
@@ -737,7 +864,7 @@ function showSettings() {
           if (!confirm('Delete all saved places and settings from this device? This cannot be undone.')) return;
           saved = []; store.remove(SAVED_KEY); store.remove(PREFS_KEY);
           Object.assign(prefs, { theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
-            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask' });
+            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null });
           applyTheme();
           toast('Saved places and settings deleted');
           showSettings(); setTab('settings');

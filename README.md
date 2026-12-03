@@ -13,6 +13,7 @@ It comes in two forms from the same code:
 ## Features
 
 - Interactive map with Standard, Bright, Light grey and Night styles, plus light and dark themes.
+- Optional satellite view: free 10 m imagery from EOX, or sharp imagery from MapTiler with your own free key (Settings → Satellite imagery).
 - Search with autocomplete, and place cards with address, opening hours, phone, website, cuisine and wheelchair access.
 - Saved places with your own names, such as Home or Work, stored only on your device. Press and hold anywhere on the map to drop a pin and save it.
 - Directions for driving, cycling and walking, with up to three route options and a step list.
@@ -87,6 +88,7 @@ Browsers only allow GPS on `https://` pages or on `localhost`. To use the web ve
 |---|---|---|
 | Map display | [MapLibre GL JS](https://maplibre.org) 4.7.1, bundled with the app | Open source (BSD-3) |
 | Map tiles and styles | [OpenFreeMap](https://openfreemap.org) | Free, no key, OSM data. Atlas adds its own place-label layer to styles that don't draw places |
+| Satellite imagery (optional) | [EOxCloudless](https://cloudless.eox.at) Sentinel-2, or [MapTiler](https://www.maptiler.com) Satellite with your own key | EOX: free for non-commercial use, 10 m per pixel, no key. MapTiler: sharp; its free plan is for personal, non-commercial use and needs your own key, which stays on your device |
 | Search | [Photon](https://photon.komoot.io) | Fair-use public instance. Waits for 3+ characters and a 350 ms pause. Cached for 10 minutes |
 | Place details | [Nominatim](https://nominatim.openstreetmap.org) `/lookup` | Only used for one place at a time (its policy forbids autocomplete). Limited to 1 request per second, sent with an identifying User-Agent, cached for 30 minutes |
 | Routing | [Valhalla](https://valhalla.github.io/valhalla/) on the FOSSGIS public server | Fair use, not for heavy or commercial use. Limited to 1 request per second, cached for 5 minutes |
@@ -114,6 +116,8 @@ The server can use self-hosted services via `PHOTON_URL`, `NOMINATIM_URL` and `V
 Atlas has no ads, analytics, accounts or telemetry. Nothing is uploaded except the requests listed here.
 
 **Map tiles:** these always come straight from `tiles.openfreemap.org`, which sees your IP address and the map areas you view.
+
+**Satellite view (only when you choose it):** imagery comes straight from EOX (`tiles.maps.eox.at`), or from MapTiler (`api.maptiler.com`) if you added your own key. That provider sees your IP address and the areas you view, and MapTiler also sees your key. The key is stored only on your device.
 
 **Search, place details and directions** go to Photon, Nominatim and Valhalla. Those services see:
 

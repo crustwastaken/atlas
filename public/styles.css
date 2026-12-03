@@ -184,6 +184,12 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .maplibregl-ctrl-top-right { top: calc(124px + env(safe-area-inset-top)); }
 .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); }
 .maplibregl-ctrl-bottom-right { right: 76px; }
+.maptiler-logo { display: none; position: fixed; z-index: 3; left: 10px; bottom: calc(var(--nav-h) + 30px + env(safe-area-inset-bottom));
+  padding: 2px 7px; border-radius: 5px; background: rgba(255, 255, 255, .85); color: #1d2b4f;
+  font: 700 11px/1.4 system-ui, sans-serif; text-decoration: none; letter-spacing: .02em; }
+body.maptiler-on .maptiler-logo { display: block; }
+body[data-nav] .maptiler-logo { bottom: calc(126px + env(safe-area-inset-bottom)); }
+@media (min-width: 768px) { .maptiler-logo { left: 432px; bottom: 28px; } body[data-nav] .maptiler-logo { left: 452px; bottom: 28px; } }
 
 /* Directions panel */
 .endpoints { display: grid; gap: 6px; margin: 4px 0 14px; padding: 10px 12px; border-radius: 14px; background: var(--surface-2); }

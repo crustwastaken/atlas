@@ -44,6 +44,7 @@ out.push('');
 out.push('## Map data and online services', '');
 out.push('- **Map data** © OpenStreetMap contributors, available under the Open Database License (ODbL): <https://www.openstreetmap.org/copyright>.');
 out.push('- **Map tiles and styles** by OpenFreeMap (<https://openfreemap.org>), based on the OpenMapTiles schema (<https://openmaptiles.org>).');
+out.push('- **Satellite imagery (optional):** EOxCloudless 2025 <https://cloudless.eox.at> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2025), licensed CC BY-NC-SA 4.0; or MapTiler Satellite (© MapTiler <https://www.maptiler.com/copyright/>, © OpenStreetMap contributors) with the user’s own key.');
 out.push('- **Search** by Photon (<https://photon.komoot.io>), **place details** by Nominatim (<https://nominatim.org>), and **routing** by Valhalla (<https://valhalla.github.io/valhalla/>) on the FOSSGIS public server. These are online services Atlas talks to; no code from them is included in the app.');
 out.push('');
 
