@@ -166,14 +166,26 @@ function snapToRoute(coords, cum, p, fromIndex, lookAhead = Infinity) {
 }
 
 // ---------- map drawing ----------
+// Route features, by `kind`: 'alt' (other route options), 'todo' (the route still ahead),
+// 'done' (the part already travelled during guidance, grey) and 'start' (the journey's start).
 function routeData() {
-  return {
-    type: 'FeatureCollection',
-    features: dir.routes.map((r, i) => ({
-      type: 'Feature', properties: { i, selected: i === dir.selected },
-      geometry: { type: 'LineString', coordinates: r.coords },
-    })),
+  const features = [];
+  const line = (kind, coords, i) => {
+    if (coords.length >= 2) features.push({ type: 'Feature', properties: { kind, i }, geometry: { type: 'LineString', coordinates: coords } });
   };
+  dir.routes.forEach((r, i) => {
+    if (i !== dir.selected) return line('alt', r.coords, i);
+    const prog = nav.active && nav.route === r ? nav.progress : null;
+    if (!prog) return line('todo', r.coords, i);
+    // Split the route at the matched position: behind it is travelled, ahead is still to go.
+    line('todo', [prog.point, ...r.coords.slice(prog.index + 1)], i);
+    line('done', [...nav.trail, ...r.coords.slice(0, prog.index + 1), prog.point], i);
+  });
+  if (nav.active && !nav.progress && nav.trail.length >= 2) line('done', nav.trail, dir.selected);
+  if (nav.active && nav.start) {
+    features.push({ type: 'Feature', properties: { kind: 'start' }, geometry: { type: 'Point', coordinates: nav.start } });
+  }
+  return { type: 'FeatureCollection', features };
 }
 // Note: map.isStyleLoaded() is also false while tiles load, so it can't gate this.
 // addSource throws only if the style itself isn't ready; then retry once it is.
@@ -190,15 +202,21 @@ function drawRoutes() {
   }
   const before = routeBeforeId();
   const line = { 'line-cap': 'round', 'line-join': 'round' };
-  map.addLayer({ id: 'atlas-route-alt', type: 'line', source: ROUTE_SOURCE, layout: line,
-    filter: ['==', ['get', 'selected'], false],
+  const kind = (k) => ['==', ['get', 'kind'], k];
+  map.addLayer({ id: 'atlas-route-alt', type: 'line', source: ROUTE_SOURCE, layout: line, filter: kind('alt'),
     paint: { 'line-color': '#8e9aaf', 'line-width': 7, 'line-opacity': 0.85 } }, before);
-  map.addLayer({ id: 'atlas-route-casing', type: 'line', source: ROUTE_SOURCE, layout: line,
-    filter: ['==', ['get', 'selected'], true],
+  // Travelled part (during guidance): grey, under the blue so the join is clean.
+  map.addLayer({ id: 'atlas-route-done-casing', type: 'line', source: ROUTE_SOURCE, layout: line, filter: kind('done'),
+    paint: { 'line-color': '#6b7280', 'line-width': 11 } }, before);
+  map.addLayer({ id: 'atlas-route-done', type: 'line', source: ROUTE_SOURCE, layout: line, filter: kind('done'),
+    paint: { 'line-color': '#a8aeb8', 'line-width': 7 } }, before);
+  map.addLayer({ id: 'atlas-route-casing', type: 'line', source: ROUTE_SOURCE, layout: line, filter: kind('todo'),
     paint: { 'line-color': '#0b57d0', 'line-width': 11 } }, before);
-  map.addLayer({ id: 'atlas-route-line', type: 'line', source: ROUTE_SOURCE, layout: line,
-    filter: ['==', ['get', 'selected'], true],
+  map.addLayer({ id: 'atlas-route-line', type: 'line', source: ROUTE_SOURCE, layout: line, filter: kind('todo'),
     paint: { 'line-color': '#4c8dff', 'line-width': 7 } }, before);
+  // Journey start: a small, subtle dot that stays for the whole trip.
+  map.addLayer({ id: 'atlas-route-start', type: 'circle', source: ROUTE_SOURCE, filter: kind('start'),
+    paint: { 'circle-radius': 5, 'circle-color': '#ffffff', 'circle-stroke-color': '#5f6368', 'circle-stroke-width': 2.5 } }, before);
 }
 
 // The route goes above every road, building and area layer, and below the labels drawn after
@@ -416,6 +434,9 @@ const nav = {
   active: false, route: null, cum: [], total: 0, stopWatch: null,
   following: true, offCount: 0, lastReroute: 0, rerouting: false, spoken: new Set(),
   segIndex: 0, puck: null, arrived: false, lastFix: null, summary: null, summaryTimer: null,
+  // progress: where we are on the route ({index, point}); trail: travelled coordinates from
+  // earlier routes of this journey (before reroutes); start: where the journey began.
+  progress: null, trail: [], offTrack: [], start: null, heading: null, headingFrom: null,
   ui: {
     banner: $('#nav-banner'), arrow: $('#nav-arrow'), dist: $('#nav-dist'), text: $('#nav-text'),
     bar: $('#nav-bar'), eta: $('#nav-eta'), remaining: $('#nav-remaining'),
@@ -429,6 +450,7 @@ function setNavRoute(route) {
   nav.total = nav.cum[nav.cum.length - 1];
   nav.segIndex = 0;
   nav.offCount = 0;
+  nav.progress = null;
   nav.spoken.clear();
   dir.routes = [route];
   dir.selected = 0;
@@ -444,6 +466,11 @@ function startNavigation() {
   nav.summaryTimer = setInterval(refreshSummary, 30000);
   nav.following = true;
   nav.lastFix = null;
+  nav.trail = [];
+  nav.offTrack = [];
+  nav.start = route.coords[0];
+  nav.heading = bearing(route.coords[0], route.coords[Math.min(1, route.coords.length - 1)]);
+  nav.headingFrom = null;
   setNavRoute(route);
   if (dir.originMarker) { dir.originMarker.remove(); dir.originMarker = null; }
 
@@ -472,6 +499,13 @@ function stopNavigation() {
   clearInterval(nav.summaryTimer);
   nav.summaryTimer = null;
   nav.summary = null;
+  nav.progress = null;
+  nav.trail = [];
+  nav.offTrack = [];
+  nav.start = null;
+  nav.heading = null;
+  nav.headingFrom = null;
+  drawRoutes(); // back to the plain planner look (no grey trail or start dot)
   if (nav.stopWatch) nav.stopWatch();
   nav.stopWatch = null;
   if (nav.puck) { nav.puck.remove(); nav.puck = null; }
@@ -490,6 +524,37 @@ function navPadding() {
   return wideQuery.matches ? { top: 160, bottom: 120, left: 0, right: 0 } : { top: 200, bottom: 160, left: 0, right: 0 };
 }
 
+// Direction of the marker and the map. It only changes on real movement: a trustworthy speed
+// with a device heading, or a move longer than the GPS error since the last change. When standing
+// still it keeps the last direction, so GPS jitter (snapping back and forth across a corner,
+// noisy headings at low speed) can't spin it. Changes are smoothed to soak up single bad fixes.
+function stableHeading(pos, p, acc, snap) {
+  const speed = Number.isFinite(pos.coords.speed) ? pos.coords.speed : null;
+  const minSpeed = prefs.mode === 'drive' ? 2 : 0.8; // m/s: ~7 km/h driving, ~3 km/h on foot or bike
+  if (!nav.headingFrom) { nav.headingFrom = p; return nav.heading; }
+  const moved = haversine(nav.headingFrom, p);
+  const movedEnough = moved >= Math.max(8, acc);
+  const slow = speed !== null && speed < minSpeed * 0.5;
+
+  let candidate = null;
+  if (Number.isFinite(pos.coords.heading) && speed !== null && speed >= minSpeed) {
+    candidate = pos.coords.heading; // the device's own heading is good at speed
+  } else if (movedEnough && !slow) {
+    candidate = snap
+      ? bearing(nav.route.coords[snap.index], nav.route.coords[snap.index + 1]) // follow the road
+      : bearing(nav.headingFrom, p); // off route: the way we actually moved
+  }
+  if (candidate === null) return nav.heading; // stationary or unreliable: hold still
+
+  nav.headingFrom = p;
+  if (nav.heading === null || nav.heading === undefined) nav.heading = candidate;
+  else {
+    const diff = ((candidate - nav.heading + 540) % 360) - 180; // shortest turn, -180..180
+    nav.heading = (nav.heading + diff * 0.6 + 360) % 360;
+  }
+  return nav.heading;
+}
+
 function onFix(pos) {
   if (!nav.active || !nav.route || nav.arrived) return;
   const p = [pos.coords.longitude, pos.coords.latitude];
@@ -500,10 +565,9 @@ function onFix(pos) {
   const onRoute = snap.dist <= Math.max(35, acc);
   if (onRoute) nav.segIndex = Math.max(nav.segIndex, snap.index);
 
-  // Heading: device heading when moving, otherwise the route direction.
-  let heading = Number.isFinite(pos.coords.heading) && (pos.coords.speed || 0) > 1 ? pos.coords.heading : null;
-  if (heading === null && onRoute) heading = bearing(route.coords[snap.index], route.coords[snap.index + 1]);
+  const heading = stableHeading(pos, p, acc, onRoute ? snap : null);
   const shown = onRoute ? snap.point : p;
+  if (onRoute) { nav.progress = { index: snap.index, point: snap.point }; drawRoutes(); }
   drawPuck(shown, heading);
   nav.lastFix = { p, heading };
 
@@ -512,8 +576,9 @@ function onFix(pos) {
       zoom: prefs.mode === 'drive' ? 17 : 18, pitch: 50, padding: navPadding(), duration: 900 });
   }
 
-  // Off-route: several poor matches in a row with a reasonable GPS fix.
-  if (!onRoute && acc < 60) nav.offCount++; else nav.offCount = 0;
+  // Off-route: several poor matches in a row with a reasonable GPS fix. Positions while off the
+  // route are kept, so the grey trail follows where you actually went if Atlas reroutes.
+  if (!onRoute && acc < 60) { nav.offCount++; nav.offTrack.push(p); } else { nav.offCount = 0; if (onRoute) nav.offTrack = []; }
   if (nav.offCount >= 3 && !nav.rerouting && Date.now() - nav.lastReroute > 10000) {
     reroute(p, heading);
     return;
@@ -569,6 +634,11 @@ async function reroute(p, heading) {
     const data = await requestRoute({ lng: p[0], lat: p[1] }, dir.dest, prefs.mode, heading, undefined);
     if (!nav.active || nav.arrived) return;
     if (data.routes[0]) {
+      // Keep what was travelled on the old route (up to where we left it) as grey trail.
+      const old = nav.route;
+      if (nav.progress) nav.trail.push(...old.coords.slice(0, nav.progress.index + 1), nav.progress.point);
+      nav.trail.push(...nav.offTrack, p);
+      nav.offTrack = [];
       setNavRoute(data.routes[0]);
       showInstruction(data.routes[0].maneuvers[0], null);
       speak(data.routes[0].maneuvers[0].pre);
