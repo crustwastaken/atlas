@@ -68,10 +68,19 @@ const AtlasAPI = (() => {
     return data;
   }
 
-  async function search({ q, lat, lon }, signal) {
+  // Names and addresses in the phone's language where the services have it (e.g. "The Dubai
+  // Mall" rather than "دبي مول" on an English phone; Arabic phones keep the Arabic names).
+  const lang = (navigator.language || 'en').slice(0, 2).toLowerCase();
+
+  async function search({ q, lat, lon, near = false, tag = null }, signal) {
     const c = connection();
-    if (c.proxy) return viaProxy(c.base, 'search', { q, lat, lon }, signal);
-    const url = G.searchUrl(G.DEFAULTS.photon, q, lat, lon);
+    if (c.proxy) {
+      const params = { q, lat, lon, lang };
+      if (near) params.near = '1';
+      if (tag) params.tag = tag;
+      return viaProxy(c.base, 'search', params, signal);
+    }
+    const url = G.searchUrl(G.DEFAULTS.photon, q, lat, lon, near, tag, lang);
     const hit = searchCache.get(url);
     if (hit) return hit;
     const out = G.normalizeSearch(await direct(url, 'search', signal));
@@ -81,8 +90,8 @@ const AtlasAPI = (() => {
 
   async function reverse({ lat, lon }, signal) {
     const c = connection();
-    if (c.proxy) return viaProxy(c.base, 'reverse', { lat, lon }, signal);
-    const url = G.reverseUrl(G.DEFAULTS.photon, lat, lon);
+    if (c.proxy) return viaProxy(c.base, 'reverse', { lat, lon, lang }, signal);
+    const url = G.reverseUrl(G.DEFAULTS.photon, lat, lon, lang);
     const hit = searchCache.get(url);
     if (hit) return hit;
     const out = G.normalizeSearch(await direct(url, 'search', signal));
@@ -92,12 +101,12 @@ const AtlasAPI = (() => {
 
   async function place(osm, signal) {
     const c = connection();
-    if (c.proxy) return viaProxy(c.base, 'place', { osm }, signal);
-    const url = G.placeUrl(G.DEFAULTS.nominatim, osm);
-    const hit = placeCache.get(osm);
+    if (c.proxy) return viaProxy(c.base, 'place', { osm, lang }, signal);
+    const url = G.placeUrl(G.DEFAULTS.nominatim, osm, lang);
+    const hit = placeCache.get(url);
     if (hit) return hit;
     const out = G.normalizePlace(await direct(url, 'place', signal, nominatimQueue), osm);
-    placeCache.set(osm, out);
+    placeCache.set(url, out);
     return out;
   }
 
@@ -107,6 +116,8 @@ const AtlasAPI = (() => {
     if (c.proxy) {
       const params = { from: opts.from, to: opts.to, mode: opts.mode, units: opts.units, lang: opts.lang };
       if (opts.heading !== null && opts.heading !== undefined) params.heading = String(opts.heading);
+      const avoid = Object.keys(opts.avoid || {}).filter((k) => opts.avoid[k]);
+      if (avoid.length) params.avoid = avoid.join(',');
       return viaProxy(c.base, 'route', params, signal);
     }
     const req = G.routeRequest(G.DEFAULTS.valhalla, opts);
@@ -294,7 +305,11 @@ const AtlasLocation = (() => {
 
 // User-facing text for a location error from AtlasLocation.
 function locationErrorText(code) {
-  if (code === 1) return 'Location permission is off for Atlas. You can turn it on in Android Settings → Apps → Atlas → Permissions.';
+  if (code === 1) {
+    return AtlasAPI.native
+      ? 'Location permission is off for Atlas. You can turn it on in Android Settings → Apps → Atlas → Permissions.'
+      : 'Location is blocked for this site. Allow it in your browser’s site settings.';
+  }
   if (code === 'off') return 'Location is switched off. Turn on Location in your phone’s quick settings.';
   if (code === 'accuracy') return 'Google Location Accuracy is off, so Atlas can only use GPS, which rarely works indoors. Go near a window or outdoors, or turn it on in Settings → Location check.';
   if (code === 3) return 'Android hasn’t provided a position yet. Settings → Location check shows what your phone reports.';

@@ -85,6 +85,10 @@ const server = http.createServer((req, res) => {
     if (req.method !== 'GET') return send(res, 405, 'Method not allowed', 'text/plain');
     return handleApi(API[pathname], url, res);
   }
+  if (pathname === '/version.js') { // the app build writes the same file into www/
+    const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+    return send(res, 200, `window.ATLAS_VERSION = ${JSON.stringify(version)};\n`, TYPES['.js']);
+  }
   const file = LICENCE_FILES[pathname] || resolve(pathname);
   if (!file) return send(res, 403, 'Forbidden', 'text/plain');
   fs.readFile(file, (err, data) => {

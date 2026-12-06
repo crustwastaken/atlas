@@ -40,10 +40,13 @@ const defaultUnits = /^en-(US|GB|LR)$|^my\b/.test(navigator.language || '') ? 'm
 const MARKERS = { arrow: 'Arrow', dot: 'Dot', car: 'Car' };
 const MARKER_COLOURS = { '#0b57d0': 'Blue', '#0f9d8a': 'Teal', '#7b3fe4': 'Purple', '#e8710a': 'Orange', '#d93070': 'Pink' };
 const prefs = Object.assign({ theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
-  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null },
+  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null,
+  locateOnStart: true, lastView: null, updateCheck: true, avoid: { tolls: false, highways: false, ferries: false } },
   store.get(PREFS_KEY, {}));
 if (!MARKERS[prefs.marker]) prefs.marker = 'arrow';
 if (!MARKER_COLOURS[prefs.markerColour]) prefs.markerColour = '#0b57d0';
+if (!prefs.avoid || typeof prefs.avoid !== 'object') prefs.avoid = { tolls: false, highways: false, ferries: false };
+const APP_VERSION = window.ATLAS_VERSION || '0.0.0';
 if (!LAYERS[prefs.layer]) prefs.layer = 'standard';
 if (!THEMES[prefs.theme]) prefs.theme = 'system';
 if (!UNITS[prefs.units]) prefs.units = defaultUnits;
@@ -171,10 +174,21 @@ function initMap() {
   map = new maplibregl.Map({
     container: 'map',
     style: styleUrl(),
-    // Neutral default view; no IP geolocation lookup.
-    center: [-0.1276, 51.5072],
-    zoom: 12,
+    // Reopen where the map was last left (stored on this device only); first launch shows the
+    // world and zooms in once your location arrives. No IP-based location lookup.
+    center: prefs.lastView ? [prefs.lastView.lng, prefs.lastView.lat] : [20, 20],
+    zoom: prefs.lastView ? prefs.lastView.zoom : 1.6,
     attributionControl: { compact: true },
+  });
+  let viewTimer = null;
+  map.on('moveend', () => {
+    if (document.body.dataset.nav) return; // the navigation camera isn't a place to come back to
+    clearTimeout(viewTimer);
+    viewTimer = setTimeout(() => {
+      const c = map.getCenter();
+      prefs.lastView = { lng: +c.lng.toFixed(3), lat: +c.lat.toFixed(3), zoom: +map.getZoom().toFixed(1) };
+      savePrefs();
+    }, 1000);
   });
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showZoom: false }), 'top-right');
   map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
@@ -616,6 +630,8 @@ function privacySection() {
     el('p', null, 'Atlas has no ads, analytics, accounts or tracking.'),
     el('p', null, 'Map images come straight from OpenFreeMap (tiles.openfreemap.org), which sees your IP address and which areas of the map you view.'),
     el('p', null, 'Satellite view (only when you choose it) loads imagery straight from EOX (tiles.maps.eox.at), or from MapTiler (api.maptiler.com) with your own key. That provider sees your IP address and the areas you view; MapTiler also sees your key.'),
+    AtlasAPI.native ? el('p', null, 'If update checks are on, Atlas asks GitHub (api.github.com) once a day for the latest version number. GitHub sees your IP address; nothing else is sent.') : null,
+    el('p', null, 'Atlas remembers where you last left the map, on this device only, so it reopens there.'),
     el('p', null, `Searches, place details and directions go ${route} to Photon (photon.komoot.io), Nominatim (nominatim.openstreetmap.org) and Valhalla (valhalla1.openstreetmap.de). ${ipNote}`),
     el('p', null, 'They see your search text, the map centre rounded to about 1 km, the places you open, the spot where you drop a pin (to find its address), and the exact start and end of each route. During guidance, Valhalla also sees your position whenever you leave the route and Atlas asks for a new one.'),
     el('p', null, AtlasAPI.native
@@ -852,6 +868,13 @@ function showSettings() {
     ),
     markerSection(),
     satelliteSection(),
+    el('div', { class: 'section' },
+      el('h3', null, 'Location'),
+      radioGroup({ on: 'Show my location when Atlas opens', off: 'Only when I tap the location button' },
+        prefs.locateOnStart ? 'on' : 'off', (v) => { prefs.locateOnStart = v === 'on'; savePrefs(); }),
+    ),
+    routePrefsSection(),
+    AtlasAPI.native ? updatesSection() : null,
     AtlasAPI.native ? connectionSection() : null,
     AtlasLocation.native ? locationCheckSection() : null,
     AtlasLinks.native ? linksSection() : null,
@@ -864,7 +887,8 @@ function showSettings() {
           if (!confirm('Delete all saved places and settings from this device? This cannot be undone.')) return;
           saved = []; store.remove(SAVED_KEY); store.remove(PREFS_KEY);
           Object.assign(prefs, { theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
-            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null });
+            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null,
+            locateOnStart: true, lastView: null, updateCheck: true, avoid: { tolls: false, highways: false, ferries: false } });
           applyTheme();
           toast('Saved places and settings deleted');
           showSettings(); setTab('settings');
@@ -958,11 +982,41 @@ const search = {
     if (this.controller) this.controller.abort();
     const controller = this.controller = new AbortController();
     const c = map.getCenter();
+    const lat = c.lat.toFixed(2); const lon = c.lng.toFixed(2);
+    // Distances are measured on the phone from your position (if location is on) or the map
+    // centre; your exact position is never sent with the search.
+    const origin = lastUserPos || [c.lng, c.lat];
     this.status.textContent = 'Searching…';
     try {
-      const data = await AtlasAPI.search({ q, lat: c.lat.toFixed(2), lon: c.lng.toFixed(2) }, controller.signal);
-      if (controller !== this.controller) return; // a newer search started
-      this.render(data.results || [], q);
+      const signal = controller.signal;
+      const found = new Map();
+      const add = (data) => (data.results || []).forEach((r) => { if (!found.has(r.osm)) found.set(r.osm, r); });
+      const live = () => controller === this.controller;
+      const category = AtlasGeo.categoryFor(q);
+      const variant = category ? null : AtlasGeo.spellingVariant(q);
+      const score = (r) => Math.max(AtlasGeo.matchScore(r.name, q), variant ? AtlasGeo.matchScore(r.name, variant) : 0);
+      if (category) {
+        // A kind of place ("park", "petrol"): that kind of place, nearby.
+        add(await AtlasAPI.search({ q: category.q, lat, lon, near: true, tag: category.tag }, signal));
+      } else {
+        // A name: nearby first (about ±25 km), plus another spelling for Arabic names
+        // ("Al Jadah" -> "Aljada"); search further afield only if little turns up nearby.
+        add(await AtlasAPI.search({ q, lat, lon, near: true }, signal));
+        if (variant && live()) add(await AtlasAPI.search({ q: variant, lat, lon, near: true }, signal));
+        // Look further afield when nothing nearby really matches the name (e.g. "Dubai Mall"
+        // searched from Ajman, ~30 km away) or there's little nearby at all.
+        const exact = () => [...found.values()].filter((r) => score(r) >= 2).length;
+        if ((found.size < 4 || exact() === 0) && live()) add(await AtlasAPI.search({ q, lat, lon }, signal));
+        if (variant && exact() === 0 && live()) add(await AtlasAPI.search({ q: variant, lat, lon }, signal));
+      }
+      if (!live()) return; // a newer search started
+      // Best name matches first (the words typed, in order; then all the words), and within each
+      // group the nearest first. A kind-of-place search is simply nearest first.
+      const items = [...found.values()]
+        .map((r) => ({ ...r, metres: distanceMetres(origin, [r.lng, r.lat]), score: category ? 3 : score(r) }))
+        .sort((a, b) => (b.score - a.score) || (a.metres - b.metres))
+        .slice(0, 12);
+      this.render(items, q);
     } catch (e) {
       if (e.name === 'AbortError' || controller !== this.controller) return;
       this.lastQuery = '';
@@ -973,12 +1027,16 @@ const search = {
     }
   },
   render(items, q) {
-    this.status.textContent = items.length ? '' : `No results for “${q}”.`;
+    this.status.textContent = items.length ? '' : `No results for “${q}”. Try another spelling.`;
+    const c = map.getCenter();
+    const missing = el('li', { class: 'search-missing' },
+      el('a', { href: `https://www.openstreetmap.org/note/new#map=16/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`, target: '_blank', rel: 'noopener noreferrer' },
+        'Place missing? Tell OpenStreetMap so it can be added'));
     this.results.replaceChildren(...items.map((p) => el('li', null,
       el('button', { type: 'button', onclick: () => this.choose(p) },
         el('strong', null, highlight(p.name, q)),
-        el('small', null, [p.category, p.address].filter(Boolean).join(' · '))),
-    )));
+        el('small', null, [shortDistance(p.metres), p.category, p.address].filter(Boolean).join(' · '))),
+    )), ...(items.length < 4 ? [missing] : []));
   },
   // Pick mode: the next chosen result goes to `callback` instead of opening a place card.
   pick(callback, placeholder) {
@@ -1001,6 +1059,26 @@ const search = {
     this.setLabel(p.name); // after showPlace, whose cleanup of the previous card resets the label
   },
 };
+
+// Your last known position from the location button or startup location ([lng, lat]); kept in
+// memory only, never stored or sent. Used to sort search results by distance.
+let lastUserPos = null;
+
+function distanceMetres(a, b) {
+  const rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad; const dLng = (b[0] - a[0]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371008.8 * Math.asin(Math.sqrt(h));
+}
+// "350 m", "2.4 km", "0.3 mi", "12 mi"
+function shortDistance(m) {
+  if (!Number.isFinite(m)) return null;
+  if (prefs.units === 'mi') {
+    const mi = m / 1609.344;
+    return mi < 0.1 ? `${Math.round(m / 0.9144 / 10) * 10} yd` : `${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi`;
+  }
+  return m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${m < 10000 ? (m / 1000).toFixed(1) : Math.round(m / 1000)} km`;
+}
 
 // Bold the part of a name that matches the query (text nodes only, no HTML injection).
 function highlight(name, q) {
@@ -1067,6 +1145,12 @@ function setupLocation() {
 
   btn.addEventListener('click', () => {
     if (stopWatch) return stop();
+    start();
+  });
+  // Setting: show your location as soon as Atlas opens (on by default).
+  if (prefs.locateOnStart) start();
+
+  function start() {
     btn.setAttribute('aria-pressed', 'true');
     centredOnce = false;
     warnedApprox = false;
@@ -1076,6 +1160,7 @@ function setupLocation() {
     stopWatch = AtlasLocation.watch((pos) => {
       const lngLat = [pos.coords.longitude, pos.coords.latitude];
       const acc = pos.coords.accuracy;
+      lastUserPos = lngLat;
       if (!marker) marker = new maplibregl.Marker({ element: el('div', { class: 'me' }) }).setLngLat(lngLat).addTo(map);
       else marker.setLngLat(lngLat);
       marker.getElement().classList.toggle('approx', acc > 100);
@@ -1101,7 +1186,7 @@ function setupLocation() {
       stop();
       toast('Location unavailable', locationErrorText(err.code) + detail, 9000);
     });
-  });
+  }
 }
 
 // ---------- opening links (geo:, Google Maps links, Share → Atlas) ----------
@@ -1227,6 +1312,74 @@ function linksSection() {
   );
 }
 
+// ---------- update check (Android app) ----------
+// Once a day, asks GitHub for the latest release and offers it if it's newer. Off in Settings.
+const RELEASES_URL = 'https://github.com/crustwastaken/atlas/releases/latest';
+const UPDATE_KEY = 'atlas.updatecheck.v1';
+function isNewer(a, b) { // "0.7.1" > "0.7.0"
+  const pa = String(a).split(/[.-]/).map(Number); const pb = String(b).split(/[.-]/).map(Number);
+  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
+  return false;
+}
+async function checkForUpdate({ manual = false } = {}) {
+  if (!manual && (!AtlasAPI.native || !prefs.updateCheck)) return;
+  let state = store.get(UPDATE_KEY, {});
+  const fresh = state.at && Date.now() - state.at < 20 * 3600 * 1000;
+  if (manual || !fresh) {
+    try {
+      const res = await fetch('https://api.github.com/repos/crustwastaken/atlas/releases/latest',
+        { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+      if (!res.ok) throw new Error(String(res.status));
+      const rel = await res.json();
+      const url = typeof rel.html_url === 'string' && rel.html_url.startsWith('https://github.com/crustwastaken/atlas/') ? rel.html_url : RELEASES_URL;
+      state = { ...state, at: Date.now(), latest: String(rel.tag_name || '').replace(/^v/, ''), url };
+      store.set(UPDATE_KEY, state);
+    } catch {
+      if (manual) toast('Couldn’t check for updates', 'Check your connection and try again.', 5000);
+      return;
+    }
+  }
+  if (state.latest && isNewer(state.latest, APP_VERSION) && (manual || state.skipped !== state.latest)) offerUpdate(state);
+  else if (manual) toast('Atlas is up to date', `You have version ${APP_VERSION}.`, 4000);
+}
+function offerUpdate(state) {
+  if (document.body.dataset.nav || (sheet.state !== 'closed' && sheet.panel !== 'settings')) return; // never interrupt
+  sheet.open('update', `Atlas ${state.latest} is available`, el('div', null,
+    el('p', { class: 'subtitle' }, `You have ${APP_VERSION}. Download the new version and open it to update. Your saved places are kept.`),
+    el('div', { class: 'actions' },
+      el('a', { class: 'chip primary', href: state.url, target: '_blank', rel: 'noopener noreferrer', onclick: () => sheet.close() }, 'Download'),
+      el('button', { type: 'button', class: 'chip', onclick: () => sheet.close() }, 'Not now'),
+      el('button', { type: 'button', class: 'chip', onclick: () => { store.set(UPDATE_KEY, { ...store.get(UPDATE_KEY, {}), skipped: state.latest }); sheet.close(); } }, 'Skip this version'),
+    ),
+  ), 'peek');
+}
+function updatesSection() {
+  return el('div', { class: 'section' },
+    el('h3', null, 'Updates'),
+    el('p', { class: 'muted' }, `Version ${APP_VERSION}`),
+    radioGroup({ on: 'Tell me when a new version is available', off: 'Don’t check for updates' },
+      prefs.updateCheck ? 'on' : 'off', (v) => { prefs.updateCheck = v === 'on'; savePrefs(); }),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'chip', onclick: () => checkForUpdate({ manual: true }) }, 'Check now')),
+  );
+}
+
+// ---------- route preferences ----------
+const AVOID = { tolls: 'Avoid tolls', highways: 'Avoid motorways', ferries: 'Avoid ferries' };
+function routePrefsSection() {
+  const box = el('div', { class: 'toggles' });
+  const render = () => box.replaceChildren(...Object.entries(AVOID).map(([key, label]) => el('button', {
+    type: 'button', role: 'switch', class: 'option', 'aria-checked': String(!!prefs.avoid[key]),
+    onclick: () => { prefs.avoid = { ...prefs.avoid, [key]: !prefs.avoid[key] }; savePrefs(); render(); },
+  }, el('span', { class: 'check' }), el('span', null, label))));
+  render();
+  return el('div', { class: 'section' },
+    el('h3', null, 'Route preferences'),
+    el('p', { class: 'muted small' }, 'Used for driving directions. You can change them for one trip with Options in the route planner.'),
+    box,
+  );
+}
+
 // ---------- start ----------
 darkQuery.addEventListener('change', () => { if (prefs.theme === 'system') applyTheme(); });
 
@@ -1237,4 +1390,5 @@ if (typeof maplibregl === 'undefined') {
   applyTheme();
   setupLocation();
   AtlasLinks.start();
+  setTimeout(() => checkForUpdate(), 5000);
 }

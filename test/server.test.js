@@ -33,6 +33,22 @@ server.listen(0, async () => {
     const { decodePolyline6 } = require('../geo.js');
     assert.deepStrictEqual(decodePolyline6('_izlhA~rlgdF_{geC~ywl@_kwzCn`{nI'),
       [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]]);
+
+    // Shared request building: avoid options, nearby search box, spelling variants, version file.
+    const G = require('../public/geo-core.js');
+    const body = (opts) => JSON.parse(decodeURIComponent(G.routeRequest(null, opts).url.split('json=')[1]));
+    const trip = { from: '55.48,25.39', to: '55.14,25.08' };
+    assert.deepStrictEqual(body({ ...trip, mode: 'drive', avoid: 'tolls,highways' }).costing_options,
+      { auto: { exclude_tolls: true, exclude_highways: true } });
+    assert.deepStrictEqual(body({ ...trip, mode: 'drive', avoid: { ferries: true, tolls: false } }).costing_options,
+      { auto: { exclude_ferries: true } });
+    assert.strictEqual(body({ ...trip, mode: 'drive' }).costing_options, undefined);
+    assert.strictEqual(body({ ...trip, mode: 'walk', avoid: 'tolls' }).costing_options, undefined); // driving only
+    assert.match(G.searchUrl(null, 'park', '25.3965', '55.48', true), /bbox=55\.23%2C25\.15%2C55\.73%2C25\.65/);
+    assert.doesNotMatch(G.searchUrl(null, 'park', '25.3965', '55.48', false), /bbox=/);
+    assert.strictEqual(G.spellingVariant('Al Jadah park'), 'Aljada park');
+    assert.strictEqual(G.spellingVariant('Dubai Mall'), null);
+    assert.match(await (await fetch(base + '/version.js')).text(), /^window\.ATLAS_VERSION = "\d+\.\d+\.\d+";/);
     console.log('server test passed');
   } catch (e) {
     console.error(e); process.exitCode = 1;

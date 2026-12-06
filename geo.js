@@ -36,7 +36,8 @@ async function getJson(url, service, timeoutMs = 8000) {
 }
 
 async function search(params) {
-  const url = G.searchUrl(BASE.photon, params.get('q'), params.get('lat'), params.get('lon'));
+  const url = G.searchUrl(BASE.photon, params.get('q'), params.get('lat'), params.get('lon'),
+    params.get('near') === '1', params.get('tag') || null, params.get('lang'));
   const cached = searchCache.get(url);
   if (cached) return cached;
   const out = G.normalizeSearch(await getJson(url, 'search'));
@@ -45,7 +46,7 @@ async function search(params) {
 }
 
 async function reverse(params) {
-  const url = G.reverseUrl(BASE.photon, params.get('lat'), params.get('lon'));
+  const url = G.reverseUrl(BASE.photon, params.get('lat'), params.get('lon'), params.get('lang'));
   const cached = searchCache.get(url);
   if (cached) return cached;
   const out = G.normalizeSearch(await getJson(url, 'search'));
@@ -55,11 +56,12 @@ async function reverse(params) {
 
 async function place(params) {
   const osm = String(params.get('osm') || '');
-  const url = G.placeUrl(BASE.nominatim, osm);
-  const cached = placeCache.get(osm);
+  const lang = params.get('lang');
+  const url = G.placeUrl(BASE.nominatim, osm, lang);
+  const cached = placeCache.get(url);
   if (cached) return cached;
   const out = G.normalizePlace(await nominatimQueue(() => getJson(url, 'place')), osm);
-  placeCache.set(osm, out);
+  placeCache.set(url, out);
   return out;
 }
 
@@ -67,6 +69,7 @@ async function route(params) {
   const req = G.routeRequest(BASE.valhalla, {
     from: params.get('from'), to: params.get('to'), mode: params.get('mode') || 'drive',
     units: params.get('units'), lang: params.get('lang'), heading: params.get('heading'),
+    avoid: params.get('avoid') || '',
   });
   const cached = routeCache.get(req.key);
   if (cached) return cached;

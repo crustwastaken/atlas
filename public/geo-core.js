@@ -65,13 +65,98 @@
   }
 
   // ---------- search ----------
-  function searchUrl(base, q, lat, lon) {
+  // near: only look inside a box of about ±25 km around lat/lon (Photon's own location bias is
+  // weak, so a plain "park" search returns name matches from anywhere).
+  var NEAR_DEG = 0.25;
+  // tag (optional): an OSM key:value such as leisure:park, to search for a kind of place.
+  // Name language: Photon supports en, de, fr and it; anything else gets the local names (e.g.
+  // Arabic in the UAE). Nominatim accepts any two-letter language.
+  function photonLang(lang) {
+    var l = String(lang || '').slice(0, 2).toLowerCase();
+    return ['en', 'de', 'fr', 'it'].indexOf(l) >= 0 ? l : null;
+  }
+  function nominatimLang(lang) {
+    var l = String(lang || '').slice(0, 2).toLowerCase();
+    return /^[a-z]{2}$/.test(l) ? l : null;
+  }
+
+  function searchUrl(base, q, lat, lon, near, tag, lang) {
     q = String(q || '').trim();
     if (q.length < 2 || q.length > 200) throw new GeoError(400, 'bad_query');
     var la = coarse(lat, 90); var lo = coarse(lon, 180);
-    var params = new URLSearchParams({ q: q, limit: '8' });
-    if (la !== null && lo !== null) { params.set('lat', String(la)); params.set('lon', String(lo)); }
+    var params = new URLSearchParams({ q: q, limit: near ? '12' : '8' });
+    if (tag) {
+      if (!TAG_OK.test(tag)) throw new GeoError(400, 'bad_tag');
+      params.set('osm_tag', tag);
+    }
+    if (photonLang(lang)) params.set('lang', photonLang(lang));
+    if (la !== null && lo !== null) {
+      params.set('lat', String(la)); params.set('lon', String(lo));
+      if (near) {
+        params.set('bbox', [lo - NEAR_DEG, la - NEAR_DEG, lo + NEAR_DEG, la + NEAR_DEG]
+          .map(function (n) { return n.toFixed(2); }).join(','));
+      }
+    }
     return trimBase(base || DEFAULTS.photon) + '/api/?' + params.toString();
+  }
+
+  // Searching for a kind of place ("park", "petrol") should find that kind of place nearby, not
+  // anything with the word in its name ("Park View" cafés). Word -> OSM tag and search text.
+  var TAG_OK = /^[a-z_]+:[a-z_]+$/;
+  var CATEGORIES = [
+    [/^(parks?|gardens?)$/, 'leisure:park', 'park'],
+    [/^(restaurants?|food)$/, 'amenity:restaurant', 'restaurant'],
+    [/^(cafes?|caf[eé]s?|coffee|coffee shops?)$/, 'amenity:cafe', 'cafe'],
+    [/^(petrol|fuel|gas|petrol stations?|gas stations?|fuel stations?)$/, 'amenity:fuel', 'petrol'],
+    [/^(pharmacy|pharmacies|chemists?)$/, 'amenity:pharmacy', 'pharmacy'],
+    [/^(hospitals?)$/, 'amenity:hospital', 'hospital'],
+    [/^(clinics?)$/, 'amenity:clinic', 'clinic'],
+    [/^(mosques?|masjids?)$/, 'amenity:place_of_worship', 'mosque'],
+    [/^(supermarkets?|grocery|groceries)$/, 'shop:supermarket', 'supermarket'],
+    [/^(atms?|cash machines?)$/, 'amenity:atm', 'atm'],
+    [/^(banks?)$/, 'amenity:bank', 'bank'],
+    [/^(hotels?)$/, 'tourism:hotel', 'hotel'],
+    [/^(parking|car parks?)$/, 'amenity:parking', 'parking'],
+    [/^(schools?)$/, 'amenity:school', 'school'],
+    [/^(malls?|shopping centres?|shopping centers?)$/, 'shop:mall', 'mall'],
+  ];
+  function categoryFor(q) {
+    var s = String(q || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/ (near me|nearby)$/, '');
+    for (var i = 0; i < CATEGORIES.length; i++) if (CATEGORIES[i][0].test(s)) return { tag: CATEGORIES[i][1], q: CATEGORIES[i][2] };
+    return null;
+  }
+
+  // Does a place name contain every word typed (ignoring case, accents, punctuation and Al/El)?
+  // Used to put real matches first; the rest of the results follow, each group nearest first.
+  function words(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .split(/[^a-z0-9؀-ۿ]+/).filter(function (w) { return w && w !== 'al' && w !== 'el' && w !== 'the'; });
+  }
+  function nameMatches(name, query) {
+    var hay = words(name).join(' ');
+    var flat = hay.replace(/ /g, '');
+    var need = words(query);
+    return need.length > 0 && need.every(function (w) { return hay.indexOf(w) >= 0 || flat.indexOf(w) >= 0; });
+  }
+  // 2: the name contains the words typed, in order ("The Dubai Mall" for "dubai mall");
+  // 1: it contains them all in any order ("Grand City Mall Dubai"); 0: neither.
+  // 3: the name is exactly what was typed ("The Dubai Mall" for "dubai mall").
+  function matchScore(name, query) {
+    if (!nameMatches(name, query)) return 0;
+    var phrase = words(query).join(' ');
+    var hay = words(name).join(' ');
+    if (hay === phrase || hay.replace(/ /g, '') === phrase.replace(/ /g, '')) return 3;
+    return hay.indexOf(phrase) >= 0 || hay.replace(/ /g, '').indexOf(phrase.replace(/ /g, '')) >= 0 ? 2 : 1;
+  }
+
+  // Arabic place names are written many ways in English ("Al Jadah" vs "Aljada"). Returns one
+  // alternative spelling to try when a search finds little, or null. Joins "Al"/"El" to the next
+  // word and drops a final "h" after "a" ("Jadah" -> "Jada").
+  function spellingVariant(q) {
+    var v = String(q || '')
+      .replace(/\b(?:al|el)[\s-]+([a-z])/gi, function (m, c) { return 'Al' + c.toLowerCase(); })
+      .replace(/([a-z]{2,})ah\b/gi, '$1a');
+    return v !== q ? v : null;
   }
 
   function normalizeSearch(data) {
@@ -93,20 +178,22 @@
   }
 
   // ---------- reverse lookup (coordinates -> nearest address) ----------
-  function reverseUrl(base, lat, lon) {
+  function reverseUrl(base, lat, lon, lang) {
     var la = Number(lat); var lo = Number(lon);
     if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
       throw new GeoError(400, 'bad_point');
     }
     var params = new URLSearchParams({ lat: la.toFixed(5), lon: lo.toFixed(5), limit: '1' });
+    if (photonLang(lang)) params.set('lang', photonLang(lang));
     return trimBase(base || DEFAULTS.photon) + '/reverse?' + params.toString();
   }
 
   // ---------- place details ----------
-  function placeUrl(base, osm) {
+  function placeUrl(base, osm, lang) {
     osm = String(osm || '');
     if (!/^[NWR]\d{1,13}$/.test(osm)) throw new GeoError(400, 'bad_id');
     var params = new URLSearchParams({ osm_ids: osm, format: 'jsonv2', addressdetails: '1', extratags: '1' });
+    if (nominatimLang(lang)) params.set('accept-language', nominatimLang(lang));
     return trimBase(base || DEFAULTS.nominatim) + '/lookup?' + params.toString();
   }
 
@@ -146,6 +233,13 @@
   }
 
   // opts: { from: 'lng,lat', to: 'lng,lat', mode, units, lang, heading }
+  // "tolls,highways" or { tolls: true, ... } -> { tolls, highways, ferries }
+  function parseAvoid(v) {
+    var list = typeof v === 'string' ? v.split(',') : v && typeof v === 'object'
+      ? Object.keys(v).filter(function (k) { return v[k]; }) : [];
+    return { tolls: list.indexOf('tolls') >= 0, highways: list.indexOf('highways') >= 0, ferries: list.indexOf('ferries') >= 0 };
+  }
+
   function routeRequest(base, opts) {
     var from = parsePoint(opts.from);
     var to = parsePoint(opts.to);
@@ -164,6 +258,17 @@
       alternates: heading === null ? 2 : 0, // no alternatives needed when rerouting mid-trip
       directions_options: { units: miles ? 'miles' : 'kilometers', language: lang },
     };
+    // Driving only: leave out toll roads, motorways or ferries. Valhalla's exclude_* options do this
+    // properly; use_highways=0 alone still used motorways in testing. If there's no way round, it
+    // may still return a route through them, and the route summary says so.
+    var avoid = parseAvoid(opts.avoid);
+    if (mode === 'drive' && (avoid.tolls || avoid.highways || avoid.ferries)) {
+      var auto = {};
+      if (avoid.tolls) auto.exclude_tolls = true;
+      if (avoid.highways) auto.exclude_highways = true;
+      if (avoid.ferries) auto.exclude_ferries = true;
+      body.costing_options = { auto: auto };
+    }
     var key = JSON.stringify(body);
     return { url: trimBase(base || DEFAULTS.valhalla) + '/route?json=' + encodeURIComponent(key), key: key, miles: miles };
   }
@@ -221,7 +326,8 @@
 
   return {
     DEFAULTS: DEFAULTS, GeoError: GeoError, Cache: Cache, makeQueue: makeQueue,
-    searchUrl: searchUrl, normalizeSearch: normalizeSearch, reverseUrl: reverseUrl,
+    searchUrl: searchUrl, normalizeSearch: normalizeSearch, reverseUrl: reverseUrl, spellingVariant: spellingVariant,
+    categoryFor: categoryFor, nameMatches: nameMatches, matchScore: matchScore,
     placeUrl: placeUrl, normalizePlace: normalizePlace,
     routeRequest: routeRequest, normalizeRoute: normalizeRoute, decodePolyline6: decodePolyline6,
     upstreamStatus: upstreamStatus, humanise: humanise,

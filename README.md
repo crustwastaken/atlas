@@ -14,9 +14,11 @@ It comes in two forms from the same code:
 
 - Interactive map with Standard, Bright, Light grey and Night styles, plus light and dark themes.
 - Optional satellite view: free 10 m imagery from EOX, or sharp imagery from MapTiler with your own free key (Settings → Satellite imagery).
-- Search with autocomplete, and place cards with address, opening hours, phone, website, cuisine and wheelchair access.
+- Search with autocomplete, nearest results first with distances, kind-of-place searches ("park", "petrol", "pharmacy"), and alternative spellings of Arabic names ("Al Jadah" finds "Aljada"). Names and addresses follow your phone's language. Also place cards with address, opening hours, phone, website, cuisine and wheelchair access.
 - Saved places with your own names, such as Home or Work, stored only on your device. Press and hold anywhere on the map to drop a pin and save it.
-- Directions for driving, cycling and walking, with up to three route options and a step list.
+- Directions for driving, cycling and walking, with up to three route options and a step list. Avoid tolls, motorways or ferries, as defaults in Settings or per trip.
+- Opens at your location (can be turned off), or where you last left the map.
+- In the Android app: tells you when a new version is out (can be turned off).
 - Live turn-by-turn navigation:
   - an instruction banner and spoken prompts
   - automatic rerouting and arrival detection
@@ -138,7 +140,9 @@ Whether they also see your IP address depends on how you connect:
 
 **Location:** Atlas asks for permission only when you tap the location button, ask for directions, or start navigating. Your position is used on the device and only sent when routing needs it, as described above. Atlas never stores your location or keeps a history. In the Android app, GPS stays on during navigation, with a notification, until you end it.
 
-**Saved places and settings** stay on your device. Settings → "Delete saved places and settings" removes them.
+**Update check (Android app):** once a day Atlas asks GitHub (`api.github.com`) for the latest version number, unless you turn it off in Settings. GitHub sees your IP address.
+
+**Saved places and settings** stay on your device, including the last map view (so Atlas reopens there). Settings → "Delete saved places and settings" removes them.
 
 **Voice:** spoken directions use your phone's text-to-speech engine.
 

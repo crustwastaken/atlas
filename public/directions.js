@@ -271,6 +271,8 @@ function openDirections(place) {
   dir.routes = [];
   dir.selected = 0;
   dir.stepsOpen = false;
+  dir.avoid = { ...prefs.avoid }; // this trip's options start from the defaults in Settings
+  dir.optionsOpen = false;
   dir.body = el('div', { class: 'directions' });
   document.documentElement.style.setProperty('--peek', '320px');
   sheet.open('route', `To ${place.name}`, dir.body, 'peek', clearDirections);
@@ -341,6 +343,7 @@ function requestRoute(from, to, mode, heading, signal) {
     to: `${to.lng.toFixed(6)},${to.lat.toFixed(6)}`,
     mode, units: prefs.units, lang: NAV_LANG,
     heading: heading === null || heading === undefined ? null : Math.round(heading) % 360,
+    avoid: dir.avoid,
   }, signal);
 }
 
@@ -393,6 +396,18 @@ function renderDirections() {
       type: 'button', 'aria-pressed': String(prefs.mode === key), onclick: () => setMode(key),
     }, label)));
 
+  // Driving options for this trip (defaults from Settings → Route preferences).
+  const avoiding = Object.keys(AVOID).filter((k) => dir.avoid[k]);
+  const tripOptions = prefs.mode === 'drive' ? el('div', { class: 'trip-options' },
+    el('button', { type: 'button', class: 'link-btn', 'aria-expanded': String(dir.optionsOpen),
+      onclick: () => { dir.optionsOpen = !dir.optionsOpen; renderDirections(); } },
+    avoiding.length ? `Options · ${avoiding.map((k) => AVOID[k]).join(', ')}` : 'Options'),
+    dir.optionsOpen ? el('div', { class: 'actions' }, Object.entries(AVOID).map(([key, label]) => el('button', {
+      type: 'button', class: 'chip', 'aria-pressed': String(!!dir.avoid[key]),
+      onclick: () => { dir.avoid = { ...dir.avoid, [key]: !dir.avoid[key] }; if (dir.origin) fetchRoutes(); else renderDirections(); },
+    }, label))) : null,
+  ) : null;
+
   const canNavigate = route && dir.origin && dir.origin.isMe;
   const options = dir.routes.length ? el('div', { class: 'route-options' },
     dir.routes.map((r, i) => el('div', { class: 'route-option', 'data-selected': String(i === dir.selected) },
@@ -418,7 +433,7 @@ function renderDirections() {
       el('span', { class: 'step-text' }, m.text, m.distance ? el('small', null, fmtDistance(m.distance)) : null)))) : null;
 
   dir.body.replaceChildren(...[
-    endpoints, modes,
+    endpoints, modes, tripOptions,
     dir.status ? el('p', { class: 'muted route-status' }, dir.status) : null,
     !dir.origin && !dir.status.startsWith('Finding')
       ? el('div', { class: 'actions' }, el('button', { type: 'button', class: 'chip primary', onclick: chooseStart }, 'Choose start')) : null,
@@ -659,8 +674,11 @@ function showInstruction(m, distance) {
 }
 // Route option detail line: "3.7 km · Arrive 4:49 PM · Best route".
 function routeMeta(r, i) {
+  // If an avoided road type is still on the route, there was no way round it: say so.
+  const forced = (k, has) => (dir.avoid && dir.avoid[k] && has ? `Includes ${k === 'tolls' ? 'tolls' : 'a ferry'} (no way round)` : null);
   return [fmtDistance(r.distance), `Arrive ${arrivalClock(r.duration)}`, i === 0 ? 'Best route' : null,
-    r.toll ? 'Tolls' : null, r.ferry ? 'Ferry' : null].filter(Boolean).join(' · ');
+    forced('tolls', r.toll) || (r.toll ? 'Tolls' : null), forced('ferries', r.ferry) || (r.ferry ? 'Ferry' : null),
+    dir.avoid && dir.avoid.highways && r.highway ? 'Includes motorway (no way round)' : null].filter(Boolean).join(' · ');
 }
 // Keep the planner's arrival times current while it's open (text only, so scroll position stays).
 setInterval(() => {
