@@ -13,9 +13,23 @@ const LAYERS = {
   // photos). EOX Sentinel-2 by default; sharp MapTiler imagery with the user's own key.
   satellite: {
     label: 'Satellite', light: 'dark', dark: 'dark', satellite: true,
-    get hint() { return prefs.maptiler ? 'Sharp imagery from MapTiler (your key)' : '10 m imagery from EOX, blurry up close'; },
+    get hint() { return mapTilerSatellite() ? 'Sharp imagery from MapTiler (your key)' : '10 m imagery from EOX, blurry up close'; },
   },
+  // MapTiler's own map styles, with the user's key. Only listed once the key is connected and
+  // MapTiler confirmed the style is available to it (see connectMapTiler).
+  mtStreets: { label: 'Streets (MapTiler)', hint: 'Detailed street map', maptiler: 'streets' },
+  mtOutdoor: { label: 'Outdoor (MapTiler)', hint: 'Hills, contours and trails', maptiler: 'outdoor' },
 };
+// Whether a layer can be shown right now (MapTiler styles need a connected key that supports them).
+const layerAvailable = (id) => {
+  const l = LAYERS[id];
+  if (!l) return false;
+  if (!l.maptiler) return true;
+  return !!(prefs.maptiler && prefs.maptiler.styles && prefs.maptiler.styles[l.maptiler] && !mapTilerDown);
+};
+// Set for the rest of the session when MapTiler refuses requests (wrong key, monthly limit used up).
+let mapTilerDown = false;
+const mapTilerSatellite = () => !!(prefs.maptiler && !mapTilerDown);
 const THEMES = { system: 'Match device', light: 'Light', dark: 'Dark' };
 const PREFS_KEY = 'atlas.prefs.v1';
 const SAVED_KEY = 'atlas.saved.v1';
@@ -108,7 +122,16 @@ function applyTheme() {
   $('meta[name="theme-color"]').setAttribute('content', isDark() ? '#1c1c1e' : '#ffffff');
   updateMapStyle();
 }
-const styleUrl = () => STYLE_BASE + LAYERS[prefs.layer][isDark() ? 'dark' : 'light'];
+function styleUrl() {
+  const layer = LAYERS[prefs.layer];
+  if (layer.maptiler && layerAvailable(prefs.layer)) {
+    const s = prefs.maptiler.styles;
+    const id = layer.maptiler === 'streets' && isDark() && s.streetsDark ? s.streetsDark : s[layer.maptiler];
+    return `https://api.maptiler.com/maps/${id}/style.json?key=${encodeURIComponent(prefs.maptiler.key)}`;
+  }
+  const free = layer.maptiler ? LAYERS.standard : layer; // a MapTiler style that's unavailable falls back
+  return STYLE_BASE + free[isDark() ? 'dark' : 'light'];
+}
 
 // ---------- map ----------
 let map = null;
@@ -118,7 +141,17 @@ let styleFailed = false;
 
 // What the map currently shows: the style URL plus the satellite source, because Satellite and
 // dark Standard share the same base style and still need a reload when switching between them.
-const styleKey = () => styleUrl() + (LAYERS[prefs.layer].satellite ? (prefs.maptiler ? '|sat:maptiler' : '|sat:eox') : '');
+const styleKey = () => styleUrl() + (LAYERS[prefs.layer].satellite ? (mapTilerSatellite() ? '|sat:maptiler' : '|sat:eox') : '');
+
+// MapTiler refused a request (401/403: key problem; 429: limit reached). Fall back to the free
+// map and EOX imagery for this session, and say why once.
+function mapTilerFailed(status) {
+  if (mapTilerDown) return;
+  mapTilerDown = true;
+  toast(status === 429 ? 'MapTiler limit reached for now' : 'MapTiler didn’t accept your key',
+    'Showing the free map instead. Check Settings → MapTiler.', 7000);
+  updateMapStyle();
+}
 
 function updateMapStyle() {
   if (!map) return;
@@ -132,7 +165,7 @@ function updateMapStyle() {
 // ---------- satellite imagery ----------
 const EOX_YEAR = 2025;
 function satelliteSource() {
-  const mt = prefs.maptiler;
+  const mt = mapTilerSatellite() ? prefs.maptiler : null;
   if (mt) {
     return {
       type: 'raster', tiles: [mt.tiles], tileSize: mt.tileSize, minzoom: mt.minzoom, maxzoom: mt.maxzoom,
@@ -150,7 +183,8 @@ function satelliteSource() {
 // Puts the imagery at the bottom and hides the style's area fills (land, water, parks, buildings)
 // so the photo shows through, keeping roads, boundaries and labels on top.
 function addSatelliteIfWanted() {
-  document.body.classList.toggle('maptiler-on', !!(LAYERS[prefs.layer].satellite && prefs.maptiler));
+  // MapTiler's free plan asks for its badge whenever its maps or imagery are shown.
+  document.body.classList.toggle('maptiler-on', !!((LAYERS[prefs.layer].satellite && mapTilerSatellite()) || (LAYERS[prefs.layer].maptiler && layerAvailable(prefs.layer))));
   if (!LAYERS[prefs.layer].satellite || map.getSource('atlas-satellite')) return;
   const layers = map.getStyle().layers;
   map.addSource('atlas-satellite', satelliteSource());
@@ -194,9 +228,15 @@ function initMap() {
   map.addControl(new maplibregl.ScaleControl(), 'bottom-left');
 
   map.on('error', (e) => {
+    // MapTiler refusing requests (style, tiles or satellite imagery): fall back to the free map.
+    const status = e && e.error && e.error.status;
+    const url = (e && e.error && e.error.url) || '';
+    const fromMapTiler = /api\.maptiler\.com/.test(url) || (e && e.sourceId === 'atlas-satellite' && mapTilerSatellite())
+      || (LAYERS[prefs.layer].maptiler && layerAvailable(prefs.layer));
+    if (fromMapTiler && (status === 401 || status === 403 || status === 429)) { mapTilerFailed(status); return; }
     if (styleFailed || map.isStyleLoaded()) return;
     styleFailed = true;
-    toast('Map data unavailable', 'Could not reach tiles.openfreemap.org.', 6000);
+    toast('Map data unavailable', fromMapTiler ? 'Could not reach MapTiler. Check your connection.' : 'Could not reach tiles.openfreemap.org.', 6000);
     console.warn(e && e.error);
   });
 
@@ -776,7 +816,27 @@ async function connectMapTiler(rawKey) {
     const img = await createImageBitmap(blob);
     tileSize = img.width >= 512 ? 512 : 256;
   } catch { /* keep the default */ }
-  return { tiles, tileSize, minzoom, maxzoom };
+  return { key, tiles, tileSize, minzoom, maxzoom, styles: await findMapTilerStyles(key) };
+}
+
+// Which MapTiler map styles this key can use. Style requests are free on MapTiler's plans, and
+// only styles that answer are offered in the Layers menu, so no style name is assumed to exist.
+const MAPTILER_STYLES = {
+  streets: ['streets-v4', 'streets-v2'],
+  streetsDark: ['streets-v4-dark', 'streets-v2-dark'],
+  outdoor: ['outdoor-v4', 'outdoor-v2'],
+};
+async function findMapTilerStyles(key) {
+  const found = {};
+  for (const [kind, ids] of Object.entries(MAPTILER_STYLES)) {
+    for (const id of ids) {
+      try {
+        const r = await fetch(`https://api.maptiler.com/maps/${id}/style.json?key=${encodeURIComponent(key)}`, { cache: 'no-store' });
+        if (r.ok) { found[kind] = id; break; }
+      } catch { /* try the next one */ }
+    }
+  }
+  return found;
 }
 
 function satelliteSection() {
@@ -786,12 +846,17 @@ function satelliteSection() {
   } }, 'Show satellite now');
 
   if (prefs.maptiler) {
+    const styles = prefs.maptiler.styles || {};
+    const extra = [styles.streets && 'Streets', styles.outdoor && 'Outdoor'].filter(Boolean);
     return el('div', { class: 'section' },
-      el('h3', null, 'Satellite imagery'),
-      el('p', null, 'Sharp satellite imagery from MapTiler, using your own key. Switch views in the Layers menu.'),
+      el('h3', null, 'MapTiler'),
+      el('p', null, `Your MapTiler key is connected: sharp satellite imagery${extra.length ? `, plus the ${extra.join(' and ')} map styles` : ''}. Choose them in the Layers menu.`),
+      mapTilerDown ? el('p', { class: 'muted small' }, 'MapTiler isn’t answering right now (key problem or monthly limit), so Atlas is using the free map until you restart it.') : null,
       el('div', { class: 'actions' }, useNow,
         el('button', { type: 'button', class: 'chip', onclick: () => {
-          prefs.maptiler = null; savePrefs(); updateMapStyle(); showSettings(); toast('MapTiler key removed', 'Satellite view now uses EOX imagery.');
+          prefs.maptiler = null;
+          if (LAYERS[prefs.layer].maptiler) prefs.layer = 'standard';
+          savePrefs(); updateMapStyle(); showSettings(); toast('MapTiler key removed', 'Satellite view now uses EOX imagery.');
         } }, 'Remove key')),
     );
   }
@@ -813,9 +878,9 @@ function satelliteSection() {
     }
   } }, 'Connect');
   return el('div', { class: 'section' },
-    el('h3', null, 'Satellite imagery'),
+    el('h3', null, 'MapTiler (optional)'),
     el('p', null, 'Satellite view (in the Layers menu) uses free 10 m imagery from EOX: good for cities, coasts and countryside, blurry at street level.'),
-    el('p', null, 'For sharp imagery, connect your own free MapTiler key. MapTiler’s free plan is for personal, non-commercial use.'),
+    el('p', null, 'Connect your own free MapTiler key for sharp satellite imagery and MapTiler’s Streets and Outdoor (hills, contours, trails) map styles. MapTiler’s free plan is for personal, non-commercial use; if it stops answering, Atlas switches back to the free map.'),
     el('div', { class: 'field-row' }, input, save),
     status,
     el('p', null, el('a', { href: 'https://cloud.maptiler.com/account/keys/', target: '_blank', rel: 'noopener noreferrer' }, 'Get a free MapTiler key')),
@@ -916,8 +981,10 @@ function showSettings() {
 const layersBtn = $('#layers-btn');
 const layersMenu = $('#layers-menu');
 function openLayers() {
+  const available = Object.fromEntries(Object.entries(LAYERS).filter(([id]) => layerAvailable(id)));
   layersMenu.replaceChildren(el('h3', null, 'Map style'),
-    radioGroup(LAYERS, prefs.layer, (l) => { prefs.layer = l; savePrefs(); updateMapStyle(); closeLayers(); }));
+    radioGroup(available, layerAvailable(prefs.layer) ? prefs.layer : 'standard',
+      (l) => { prefs.layer = l; savePrefs(); updateMapStyle(); closeLayers(); }));
   layersMenu.hidden = false;
   layersBtn.setAttribute('aria-expanded', 'true');
   layersMenu.querySelector('[aria-checked="true"]').focus();
@@ -1321,6 +1388,16 @@ function isNewer(a, b) { // "0.7.1" > "0.7.0"
   for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0); }
   return false;
 }
+// Keys connected before v0.8 only checked satellite: look up which map styles they can use.
+async function upgradeMapTilerKey() {
+  const mt = prefs.maptiler;
+  if (!mt || mt.styles) return;
+  const key = mt.key || (/[?&]key=([^&]+)/.exec(mt.tiles || '') || [])[1];
+  if (!key) return;
+  prefs.maptiler = { ...mt, key: decodeURIComponent(key), styles: await findMapTilerStyles(decodeURIComponent(key)) };
+  savePrefs();
+}
+
 async function checkForUpdate({ manual = false } = {}) {
   if (!manual && (!AtlasAPI.native || !prefs.updateCheck)) return;
   let state = store.get(UPDATE_KEY, {});
@@ -1391,4 +1468,5 @@ if (typeof maplibregl === 'undefined') {
   setupLocation();
   AtlasLinks.start();
   setTimeout(() => checkForUpdate(), 5000);
+  upgradeMapTilerKey();
 }

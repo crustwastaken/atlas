@@ -13,12 +13,14 @@ It comes in two forms from the same code:
 ## Features
 
 - Interactive map with Standard, Bright, Light grey and Night styles, plus light and dark themes.
-- Optional satellite view: free 10 m imagery from EOX, or sharp imagery from MapTiler with your own free key (Settings → Satellite imagery).
+- Optional satellite view: free 10 m imagery from EOX, or sharp imagery from MapTiler with your own free key (Settings → MapTiler). The same key adds MapTiler's Streets and Outdoor (hills, contours, trails) styles; if MapTiler stops answering, Atlas switches back to the free map.
 - Search with autocomplete, nearest results first with distances, kind-of-place searches ("park", "petrol", "pharmacy"), and alternative spellings of Arabic names ("Al Jadah" finds "Aljada"). Names and addresses follow your phone's language. Also place cards with address, opening hours, phone, website, cuisine and wheelchair access.
 - Saved places with your own names, such as Home or Work, stored only on your device. Press and hold anywhere on the map to drop a pin and save it.
 - Directions for driving, cycling and walking, with up to three route options and a step list. Avoid tolls, motorways or ferries, as defaults in Settings or per trip.
 - Opens at your location (can be turned off), or where you last left the map.
 - In the Android app: tells you when a new version is out (can be turned off).
+- Lane guidance on approach where OpenStreetMap has lane data (well mapped in central Dubai, patchy elsewhere), a "Then" preview of the next turn, roundabout exit numbers and your current speed.
+- Street names in English where the map has them (OpenStreetMap's main names in the UAE are Arabic).
 - Live turn-by-turn navigation:
   - an instruction banner and spoken prompts
   - automatic rerouting and arrival detection
@@ -106,7 +108,7 @@ The server can use self-hosted services via `PHOTON_URL`, `NOMINATIM_URL` and `V
 - Place details come from OSM tags and vary by area. There are no photos, ratings or reviews.
 - Opening hours are shown as written in OSM. Atlas doesn't work out "open now", because a wrong answer would be misleading.
 - There's no street-level imagery.
-- There's no live traffic, so times assume normal conditions.
+- There's no live traffic, so times assume normal conditions. There's no free, open source of traffic data, and the commercial traffic APIs checked (TomTom) don't allow their free tiers in turn-by-turn navigation apps.
 - There's no lane guidance, speed limits or speed camera warnings.
 - In the web version, guidance only works while the page is open and the screen is on.
 - On Android 13 and later, if notification permission is off, the navigation notification is hidden but GPS keeps working.
