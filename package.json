@@ -1,6 +1,6 @@
 {
   "name": "atlas",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "license": "GPL-3.0-or-later",
   "description": "Privacy-first map app using OpenStreetMap data",

@@ -274,12 +274,9 @@ function drawRoutes() {
 // The route goes above every road, building and area layer, and below the labels drawn after
 // them. Styles order their layers differently: in "dark" the first label (water names) comes
 // before the roads, so "just below the first label" would hide the route under the roads.
+// Live traffic (app.js) sits just above the routes, so jams show on each route option.
 function routeBeforeId() {
-  const layers = map.getStyle().layers;
-  let lastShape = -1;
-  layers.forEach((l, i) => { if (l.type !== 'symbol' && !l.id.startsWith('atlas-route')) lastShape = i; });
-  const label = layers.slice(lastShape + 1).find((l) => l.type === 'symbol');
-  return label ? label.id : undefined; // undefined = on top
+  return map.getLayer('atlas-traffic') ? 'atlas-traffic' : labelBeforeId();
 }
 if (typeof map !== 'undefined' && map) {
   // A style change removes custom layers; put the route back.
@@ -477,6 +474,11 @@ function renderDirections() {
       type: 'button', class: 'chip', 'aria-expanded': String(dir.stepsOpen),
       onclick: () => { dir.stepsOpen = !dir.stepsOpen; renderDirections(); if (dir.stepsOpen) sheet.set('full'); },
     }, dir.stepsOpen ? 'Hide steps' : 'Steps'),
+    // Live traffic helps choose between the route options (it doesn't change them).
+    prefs.mode === 'drive' ? el('button', {
+      type: 'button', class: 'chip', 'aria-pressed': prefs.here ? String(trafficOn()) : null,
+      onclick: () => { if (prefs.here) setTraffic(!prefs.traffic); else showTrafficSettings(); },
+    }, prefs.here ? (trafficOn() ? 'Traffic on' : 'Traffic') : 'Add traffic') : null,
   ) : null;
 
   const steps = route && dir.stepsOpen ? el('ol', { class: 'steps' },
@@ -492,7 +494,9 @@ function renderDirections() {
     options, actions,
     route && !canNavigate ? el('p', { class: 'muted small' }, 'Live guidance starts from your current location.') : null,
     steps,
-    route ? el('p', { class: 'muted small' }, 'Routes by Valhalla using OpenStreetMap data. No live traffic. Check road signs and conditions.') : null,
+    route ? el('p', { class: 'muted small' }, trafficOn()
+      ? 'Routes by Valhalla using OpenStreetMap data. Traffic shown by HERE; arrival times don’t include it, so compare the routes on the map. Check road signs and conditions.'
+      : 'Routes by Valhalla using OpenStreetMap data. No live traffic. Check road signs and conditions.') : null,
   ].filter(Boolean));
 }
 

@@ -54,7 +54,7 @@ const defaultUnits = /^en-(US|GB|LR)$|^my\b/.test(navigator.language || '') ? 'm
 const MARKERS = { arrow: 'Arrow', dot: 'Dot', car: 'Car' };
 const MARKER_COLOURS = { '#0b57d0': 'Blue', '#0f9d8a': 'Teal', '#7b3fe4': 'Purple', '#e8710a': 'Orange', '#d93070': 'Pink' };
 const prefs = Object.assign({ theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
-  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null,
+  marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null, here: null, traffic: false,
   locateOnStart: true, lastView: null, updateCheck: true, avoid: { tolls: false, highways: false, ferries: false } },
   store.get(PREFS_KEY, {}));
 if (!MARKERS[prefs.marker]) prefs.marker = 'arrow';
@@ -203,6 +203,132 @@ function addSatelliteIfWanted() {
   }
 }
 
+// Custom layers go above roads and areas, below the labels drawn after them (styles order their
+// layers differently, so "below the first label" isn't enough). Atlas's own layers are skipped.
+function labelBeforeId() {
+  const layers = map.getStyle().layers;
+  let lastShape = -1;
+  layers.forEach((l, i) => { if (l.type !== 'symbol' && !l.id.startsWith('atlas-route') && l.id !== 'atlas-traffic') lastShape = i; });
+  const label = layers.slice(lastShape + 1).find((l) => l.type === 'symbol');
+  return label ? label.id : undefined; // undefined = on top
+}
+
+// ---------- live traffic (optional: HERE, with the user's own key) ----------
+// A display layer only: coloured roads where traffic is slow or jammed. Routing (Valhalla)
+// doesn't use it, so the user compares the route options themselves.
+const HERE_TRAFFIC = 'https://traffic.maps.hereapi.com/v3';
+const TRAFFIC_REFRESH_MS = 3 * 60 * 1000;
+let trafficDown = false; // set for the session when HERE refuses the key or the limit is reached
+let trafficTimer = null;
+// Atlas's own monthly count of traffic tiles requested, so a user never goes past HERE's free
+// 30,000 by accident: traffic switches off at 25,000 until the next month. It may count a few
+// tiles HERE served from cache, so it errs on the safe side.
+const TRAFFIC_USAGE_KEY = 'atlas.trafficUsage.v1';
+const TRAFFIC_MONTHLY_CAP = 25000;
+function trafficUsage() {
+  const month = new Date().toISOString().slice(0, 7);
+  const u = store.get(TRAFFIC_USAGE_KEY, null);
+  return u && u.month === month && Number.isFinite(u.tiles) ? u : { month, tiles: 0 };
+}
+const trafficCapped = () => trafficUsage().tiles >= TRAFFIC_MONTHLY_CAP;
+function countTrafficTile() {
+  const u = trafficUsage();
+  u.tiles += 1;
+  store.set(TRAFFIC_USAGE_KEY, u);
+  if (u.tiles === TRAFFIC_MONTHLY_CAP) {
+    toast('Traffic paused until next month', 'Atlas stopped at 25,000 traffic tiles so you stay within HERE’s free 30,000.', 8000);
+    setTimeout(updateTraffic, 0);
+  }
+}
+const trafficOn = () => !!(prefs.here && prefs.traffic && !trafficDown && !trafficCapped());
+
+function trafficTiles() {
+  const styles = (prefs.here && prefs.here.styles) || [];
+  const wanted = LAYERS[prefs.layer].satellite ? 'explore.satellite.day'
+    : (prefs.layer === 'fiord' || ((prefs.layer === 'standard' || LAYERS[prefs.layer].maptiler) && isDark())) ? 'explore.night' : 'explore.day';
+  // Only roads that are slow or worse are drawn (yellow, red, black): free-flowing roads stay
+  // uncoloured, so the blue route still shows and jams stand out.
+  const params = new URLSearchParams({ size: '512', minTrafficCongestion: 'heavy', apiKey: prefs.here.key });
+  if (styles.includes(wanted)) params.set('style', wanted);
+  return `${HERE_TRAFFIC}/flow/mc/{z}/{x}/{y}/png?${params}`;
+}
+
+function addTrafficIfWanted() {
+  if (!map || !trafficOn() || map.getSource('atlas-traffic')) return;
+  try {
+    map.addSource('atlas-traffic', {
+      type: 'raster', tiles: [trafficTiles()], tileSize: 512, minzoom: 0, maxzoom: prefs.here.maxzoom || 17,
+      attribution: `<a href="https://legal.here.com/en-gb/terms/general-content-supplier-terms-and-notices" target="_blank" rel="noopener">© ${new Date().getFullYear()} HERE</a> (traffic)`,
+    });
+  } catch {
+    return; // style not ready yet; style.load adds it
+  }
+  // Above the route lines, so a jam on a route option shows on that route; below the labels.
+  // Not drawn when zoomed out to region level: it would cost tiles and show little.
+  map.addLayer({ id: 'atlas-traffic', type: 'raster', source: 'atlas-traffic', minzoom: 9,
+    paint: { 'raster-opacity': 0.9, 'raster-fade-duration': 0 } }, labelBeforeId());
+}
+
+function removeTraffic() {
+  if (!map) return;
+  if (map.getLayer('atlas-traffic')) map.removeLayer('atlas-traffic');
+  if (map.getSource('atlas-traffic')) map.removeSource('atlas-traffic');
+}
+
+// Turns the overlay on or off to match the settings, and keeps it fresh while it's on (HERE
+// updates traffic every few minutes; refreshing re-requests only the tiles on screen).
+function updateTraffic() {
+  removeTraffic();
+  addTrafficIfWanted();
+  clearInterval(trafficTimer);
+  trafficTimer = trafficOn() ? setInterval(() => {
+    if (document.hidden || !trafficOn()) return;
+    removeTraffic();
+    addTrafficIfWanted();
+  }, TRAFFIC_REFRESH_MS) : null;
+  if (typeof renderDirections === 'function') renderDirections(); // directions.js shows the toggle too
+}
+
+function trafficFailed(status) {
+  if (trafficDown) return;
+  trafficDown = true;
+  toast(status === 429 ? 'HERE traffic limit reached for now' : status ? 'HERE didn’t accept your key' : 'HERE stopped sending traffic',
+    status ? 'Traffic is off for now. Check Settings → Live traffic.'
+      : 'Your key may have been refused or reached its monthly limit. Traffic is off for now; see Settings → Live traffic.', 8000);
+  updateTraffic();
+}
+
+// HERE answers refused keys and used-up limits without a CORS header, so the browser can't read
+// the status. A no-cors request to the health check tells "HERE refused" apart from "offline".
+async function hereReachable() {
+  try {
+    await fetch(`${HERE_TRAFFIC}/health`, { mode: 'no-cors', cache: 'no-store' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Called for each traffic tile that fails without a readable status. Several in a row while HERE
+// is reachable means the key or the limit, so the overlay is turned off instead of failing quietly.
+let trafficErrors = 0;
+let trafficProbe = null;
+function trafficTileFailed() {
+  if (trafficDown || trafficProbe || ++trafficErrors < 6) return;
+  trafficProbe = hereReachable().then((up) => {
+    trafficProbe = null;
+    trafficErrors = 0;
+    if (up && navigator.onLine !== false) trafficFailed(0);
+  });
+}
+
+function setTraffic(on) {
+  prefs.traffic = on;
+  savePrefs();
+  updateTraffic();
+  if (on) toast('Traffic on', 'Slow roads are yellow, jams red. Arrival times don’t include traffic.', 5000);
+}
+
 function initMap() {
   appliedStyle = styleKey();
   map = new maplibregl.Map({
@@ -213,6 +339,11 @@ function initMap() {
     center: prefs.lastView ? [prefs.lastView.lng, prefs.lastView.lat] : [20, 20],
     zoom: prefs.lastView ? prefs.lastView.zoom : 1.6,
     attributionControl: { compact: true },
+    // Counts HERE traffic tile requests for the monthly safety limit (see trafficUsage).
+    transformRequest: (url) => {
+      if (/^https:\/\/traffic\.maps\.hereapi\.com\/v3\/flow\//.test(url)) countTrafficTile();
+      return { url };
+    },
   });
   let viewTimer = null;
   map.on('moveend', () => {
@@ -231,6 +362,12 @@ function initMap() {
     // MapTiler refusing requests (style, tiles or satellite imagery): fall back to the free map.
     const status = e && e.error && e.error.status;
     const url = (e && e.error && e.error.url) || '';
+    // HERE traffic: a refused key or used-up limit turns the overlay off; a missing tile is ignored.
+    if (/traffic\.maps\.hereapi\.com/.test(url) || (e && e.sourceId === 'atlas-traffic')) {
+      if (status === 401 || status === 403 || status === 429) trafficFailed(status);
+      else if (!status) trafficTileFailed();
+      return;
+    }
     const fromMapTiler = /api\.maptiler\.com/.test(url) || (e && e.sourceId === 'atlas-satellite' && mapTilerSatellite())
       || (LAYERS[prefs.layer].maptiler && layerAvailable(prefs.layer));
     if (fromMapTiler && (status === 401 || status === 403 || status === 429)) { mapTilerFailed(status); return; }
@@ -242,6 +379,9 @@ function initMap() {
 
   map.on('style.load', addSatelliteIfWanted);
   map.on('style.load', addPoiLabelsIfMissing);
+  map.on('style.load', addTrafficIfWanted);
+  map.on('sourcedata', (e) => { if (e.sourceId === 'atlas-traffic' && e.tile) trafficErrors = 0; });
+  updateTraffic(); // starts the refresh timer if traffic is on; the layer arrives with the style
   // map.loaded() is false whenever tiles are loading, so remember the one-time 'load' instead.
   map.once('load', () => { mapReady = true; });
 
@@ -670,6 +810,7 @@ function privacySection() {
     el('p', null, 'Atlas has no ads, analytics, accounts or tracking.'),
     el('p', null, 'Map images come straight from OpenFreeMap (tiles.openfreemap.org), which sees your IP address and which areas of the map you view.'),
     el('p', null, 'Satellite view (only when you choose it) loads imagery straight from EOX (tiles.maps.eox.at), or from MapTiler (api.maptiler.com) with your own key. That provider sees your IP address and the areas you view; MapTiler also sees your key.'),
+    el('p', null, 'Live traffic (only if you add a HERE key and switch it on) loads traffic images straight from HERE (traffic.maps.hereapi.com), which sees your IP address, your key and the areas you view, about every 3 minutes while it’s on.'),
     AtlasAPI.native ? el('p', null, 'If update checks are on, Atlas asks GitHub (api.github.com) once a day for the latest version number. GitHub sees your IP address; nothing else is sent.') : null,
     el('p', null, 'Atlas remembers where you last left the map, on this device only, so it reopens there.'),
     el('p', null, `Searches, place details and directions go ${route} to Photon (photon.komoot.io), Nominatim (nominatim.openstreetmap.org) and Valhalla (valhalla1.openstreetmap.de). ${ipNote}`),
@@ -888,6 +1029,84 @@ function satelliteSection() {
   );
 }
 
+// Checks a HERE key with the traffic tile service's info endpoint and reads which styles and
+// zoom levels it offers, so nothing about the service is guessed. Throws a readable Error.
+async function connectHere(rawKey) {
+  const key = String(rawKey || '').trim();
+  if (!/^[A-Za-z0-9_-]{20,100}$/.test(key)) throw new Error('That doesn’t look like a HERE API key.');
+  let res;
+  try {
+    res = await fetch(`${HERE_TRAFFIC}/info?apiKey=${encodeURIComponent(key)}`, { cache: 'no-store' });
+  } catch {
+    // HERE's refusals carry no CORS header, so the browser reports them like a network error.
+    throw new Error(await hereReachable()
+      ? 'HERE didn’t accept this key. Check it’s an API key from the HERE platform.'
+      : 'Couldn’t reach HERE. Check your connection.');
+  }
+  if (res.status === 401 || res.status === 403) throw new Error('HERE didn’t accept this key. Check it’s an API key from the HERE platform.');
+  if (res.status === 429) throw new Error('HERE says this key has reached its limit.');
+  if (!res.ok) throw new Error(`HERE returned an error (${res.status}).`);
+  const text = await res.text();
+  const styles = [...new Set(text.match(/explore\.[a-z.]+[a-z]/g) || [])];
+  const max = /"max(?:imum)?_?zoom"\s*:\s*(\d+)/i.exec(text) || /"zoom[^"]*"\s*:\s*\{[^}]*"max"\s*:\s*(\d+)/i.exec(text);
+  const maxzoom = max ? Math.min(20, Math.max(10, Number(max[1]))) : 17;
+  return { key, styles, maxzoom };
+}
+
+function trafficSection() {
+  const status = el('p', { class: 'muted small' });
+  const coverage = 'Coverage depends on the country. In the UAE, HERE lists Dubai, Abu Dhabi and Sharjah.';
+  if (prefs.here) {
+    return el('div', { class: 'section', id: 'traffic-settings' },
+      el('h3', null, 'Live traffic (experimental)'),
+      el('p', null, 'Your HERE key is connected. Switch traffic on or off in the Layers menu or in Directions. Slow roads are yellow, queues red and closed roads black.'),
+      el('p', { class: 'muted small' }, `Arrival times don’t include traffic: compare the route options yourself. ${coverage}`),
+      el('p', { class: 'muted small' }, `This month: about ${Math.min(trafficUsage().tiles, TRAFFIC_MONTHLY_CAP).toLocaleString()} of ${TRAFFIC_MONTHLY_CAP.toLocaleString()} traffic tiles. Atlas pauses traffic at ${TRAFFIC_MONTHLY_CAP.toLocaleString()} so you stay within HERE’s free 30,000.`),
+      trafficCapped() ? el('p', { class: 'muted small' }, 'Traffic is paused until next month.') : null,
+      trafficDown ? el('p', { class: 'muted small' }, 'HERE isn’t answering right now (key problem or monthly limit), so traffic is off until you restart Atlas.') : null,
+      el('div', { class: 'actions' },
+        el('button', { type: 'button', class: 'chip', 'aria-pressed': String(!!prefs.traffic), onclick: () => { setTraffic(!prefs.traffic); showTrafficSettings(); } },
+          prefs.traffic ? 'Traffic on' : 'Traffic off'),
+        el('button', { type: 'button', class: 'chip', onclick: () => {
+          prefs.here = null; prefs.traffic = false; trafficDown = false;
+          savePrefs(); updateTraffic(); showSettings(); toast('HERE key removed');
+        } }, 'Remove key')),
+    );
+  }
+  const input = el('input', { type: 'text', class: 'text-input', placeholder: 'HERE API key', 'aria-label': 'HERE API key',
+    autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false' });
+  const save = el('button', { type: 'button', class: 'chip primary', onclick: async () => {
+    save.disabled = true;
+    status.textContent = 'Checking the key with HERE…';
+    try {
+      prefs.here = await connectHere(input.value);
+      trafficDown = false;
+      setTraffic(true);
+      showTrafficSettings();
+    } catch (e) {
+      status.textContent = e.message;
+      save.disabled = false;
+    }
+  } }, 'Connect');
+  return el('div', { class: 'section', id: 'traffic-settings' },
+    el('h3', null, 'Live traffic (optional, experimental)'),
+    el('p', null, 'See slow and jammed roads on the map, including on each route option, using live traffic from HERE with your own free key.'),
+    el('p', { class: 'muted small' }, `HERE’s free plan includes 30,000 traffic tiles a month (roughly a few dozen drives with traffic on), but HERE asks for billing details before it gives you a key. Atlas pauses traffic at 25,000 tiles a month so you stay within the free amount. Arrival times don’t include traffic. ${coverage}`),
+    el('div', { class: 'field-row' }, input, save),
+    status,
+    el('p', null, el('a', { href: 'https://platform.here.com/sign-up', target: '_blank', rel: 'noopener noreferrer' }, 'Get a free HERE key'),
+      ' (Access Manager → Register new app → Create API key)'),
+  );
+}
+
+// Opens Settings at the live traffic section (from the Layers menu or Directions).
+function showTrafficSettings() {
+  closeLayers();
+  showSettings();
+  const s = document.getElementById('traffic-settings');
+  if (s) s.scrollIntoView({ block: 'start' });
+}
+
 function markerSection() {
   const preview = el('div', { class: 'marker-preview' });
   const renderPreview = () => preview.replaceChildren(markerElement());
@@ -933,6 +1152,7 @@ function showSettings() {
     ),
     markerSection(),
     satelliteSection(),
+    trafficSection(),
     el('div', { class: 'section' },
       el('h3', null, 'Location'),
       radioGroup({ on: 'Show my location when Atlas opens', off: 'Only when I tap the location button' },
@@ -952,9 +1172,10 @@ function showSettings() {
           if (!confirm('Delete all saved places and settings from this device? This cannot be undone.')) return;
           saved = []; store.remove(SAVED_KEY); store.remove(PREFS_KEY);
           Object.assign(prefs, { theme: 'system', layer: 'standard', units: defaultUnits, mode: 'drive', voice: true, serverUrl: '',
-            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null,
+            marker: 'arrow', markerColour: '#0b57d0', shortLinks: 'ask', maptiler: null, here: null, traffic: false,
             locateOnStart: true, lastView: null, updateCheck: true, avoid: { tolls: false, highways: false, ferries: false } });
           applyTheme();
+          updateTraffic();
           toast('Saved places and settings deleted');
           showSettings(); setTab('settings');
         },
@@ -984,7 +1205,14 @@ function openLayers() {
   const available = Object.fromEntries(Object.entries(LAYERS).filter(([id]) => layerAvailable(id)));
   layersMenu.replaceChildren(el('h3', null, 'Map style'),
     radioGroup(available, layerAvailable(prefs.layer) ? prefs.layer : 'standard',
-      (l) => { prefs.layer = l; savePrefs(); updateMapStyle(); closeLayers(); }));
+      (l) => { prefs.layer = l; savePrefs(); updateMapStyle(); closeLayers(); }),
+    el('h3', null, 'Traffic'),
+    prefs.here
+      ? el('button', { type: 'button', class: 'option', role: 'switch', 'aria-checked': String(!!prefs.traffic && !trafficDown),
+        onclick: () => { setTraffic(!prefs.traffic); closeLayers(); } },
+      el('span', { class: 'dot' }), el('span', null, 'Live traffic', el('small', null, trafficDown ? 'HERE isn’t answering right now' : 'Slow and jammed roads, from HERE')))
+      : el('button', { type: 'button', class: 'option', onclick: showTrafficSettings },
+        el('span', null, 'Set up live traffic', el('small', null, 'Needs your own free HERE key'))));
   layersMenu.hidden = false;
   layersBtn.setAttribute('aria-expanded', 'true');
   layersMenu.querySelector('[aria-checked="true"]').focus();

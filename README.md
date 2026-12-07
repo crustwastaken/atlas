@@ -21,6 +21,7 @@ It comes in two forms from the same code:
 - In the Android app: tells you when a new version is out (can be turned off).
 - Lane guidance on approach where OpenStreetMap has lane data (well mapped in central Dubai, patchy elsewhere), a "Then" preview of the next turn, roundabout exit numbers and your current speed.
 - Street names in English where the map has them (OpenStreetMap's main names in the UAE are Arabic).
+- Optional, experimental live traffic with your own [HERE](https://www.here.com) key (Settings → Live traffic): slow roads in yellow, queues in red, drawn over the route options so you can pick the clearer one. Arrival times don't include traffic. HERE's free plan covers 30,000 tiles a month but asks for billing details before issuing a key; Atlas pauses traffic at 25,000 tiles a month so you stay within it. Not yet tested with a real key.
 - Live turn-by-turn navigation:
   - an instruction banner and spoken prompts
   - automatic rerouting and arrival detection
@@ -93,6 +94,7 @@ Browsers only allow GPS on `https://` pages or on `localhost`. To use the web ve
 | Map display | [MapLibre GL JS](https://maplibre.org) 4.7.1, bundled with the app | Open source (BSD-3) |
 | Map tiles and styles | [OpenFreeMap](https://openfreemap.org) | Free, no key, OSM data. Atlas adds its own place-label layer to styles that don't draw places |
 | Satellite imagery (optional) | [EOxCloudless](https://cloudless.eox.at) Sentinel-2, or [MapTiler](https://www.maptiler.com) Satellite with your own key | EOX: free for non-commercial use, 10 m per pixel, no key. MapTiler: sharp; its free plan is for personal, non-commercial use and needs your own key, which stays on your device |
+| Live traffic (optional) | [HERE](https://www.here.com) Traffic Raster Tile API with your own key | Free plan: 30,000 tiles a month, then pay as you go (billing details required). Atlas counts its own tile requests and pauses traffic at 25,000 a month. Only slow or jammed roads are drawn, refreshed every 3 minutes while on. UAE coverage per HERE: Dubai, Abu Dhabi and Sharjah |
 | Search | [Photon](https://photon.komoot.io) | Fair-use public instance. Waits for 3+ characters and a 350 ms pause. Cached for 10 minutes |
 | Place details | [Nominatim](https://nominatim.openstreetmap.org) `/lookup` | Only used for one place at a time (its policy forbids autocomplete). Limited to 1 request per second, sent with an identifying User-Agent, cached for 30 minutes |
 | Routing | [Valhalla](https://valhalla.github.io/valhalla/) on the FOSSGIS public server | Fair use, not for heavy or commercial use. Limited to 1 request per second, cached for 5 minutes |
@@ -108,8 +110,8 @@ The server can use self-hosted services via `PHOTON_URL`, `NOMINATIM_URL` and `V
 - Place details come from OSM tags and vary by area. There are no photos, ratings or reviews.
 - Opening hours are shown as written in OSM. Atlas doesn't work out "open now", because a wrong answer would be misleading.
 - There's no street-level imagery.
-- There's no live traffic, so times assume normal conditions. There's no free, open source of traffic data, and the commercial traffic APIs checked (TomTom) don't allow their free tiers in turn-by-turn navigation apps.
-- There's no lane guidance, speed limits or speed camera warnings.
+- Arrival times assume normal conditions. Live traffic (optional, HERE) is shown on the map but doesn't change routes or times: there's no free, open source of traffic data for routing. TomTom and Mapbox were also checked; their terms keep traffic for evaluation or paid licences.
+- There are no speed limits or speed camera warnings. Lane guidance depends on OpenStreetMap lane data.
 - In the web version, guidance only works while the page is open and the screen is on.
 - On Android 13 and later, if notification permission is off, the navigation notification is hidden but GPS keeps working.
 - Navigation has been tested with simulated GPS. It hasn't been tested on a real drive or walk yet.
@@ -122,6 +124,8 @@ Atlas has no ads, analytics, accounts or telemetry. Nothing is uploaded except t
 **Map tiles:** these always come straight from `tiles.openfreemap.org`, which sees your IP address and the map areas you view.
 
 **Satellite view (only when you choose it):** imagery comes straight from EOX (`tiles.maps.eox.at`), or from MapTiler (`api.maptiler.com`) if you added your own key. That provider sees your IP address and the areas you view, and MapTiler also sees your key. The key is stored only on your device.
+
+**Live traffic (only if you add a HERE key and switch it on):** traffic images come straight from HERE (`traffic.maps.hereapi.com`), which sees your IP address, your key and the areas you view, about every 3 minutes while traffic is on. The key is stored only on your device.
 
 **Search, place details and directions** go to Photon, Nominatim and Valhalla. Those services see:
 

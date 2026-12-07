@@ -28,14 +28,15 @@ const LICENCE_FILES = {
   '/licenses/THIRD_PARTY_NOTICES.txt': path.join(ROOT, 'THIRD_PARTY_NOTICES.md'),
 };
 
-// Map data comes from OpenFreeMap, and satellite imagery (only when chosen) from EOX or MapTiler;
+// Map data comes from OpenFreeMap, satellite imagery (only when chosen) from EOX or MapTiler, and
+// live traffic (only with the user's HERE key) from HERE;
 // everything else is same-origin.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://tiles.maps.eox.at https://api.maptiler.com",
-  "connect-src 'self' https://tiles.openfreemap.org https://tiles.maps.eox.at https://api.maptiler.com",
+  "img-src 'self' data: blob: https://tiles.maps.eox.at https://api.maptiler.com https://traffic.maps.hereapi.com",
+  "connect-src 'self' https://tiles.openfreemap.org https://tiles.maps.eox.at https://api.maptiler.com https://traffic.maps.hereapi.com",
   "worker-src blob:",
   "child-src blob:",
 ].join('; ');
