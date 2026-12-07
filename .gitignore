@@ -6,3 +6,5 @@
 *.keystore
 node_modules/
 www/
+promo/node_modules/
+promo/out/

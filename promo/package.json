@@ -1,0 +1,12 @@
+{
+  "name": "atlas-promo",
+  "private": true,
+  "description": "Records the Atlas promo video (not part of the app)",
+  "scripts": {
+    "record": "node record.js"
+  },
+  "dependencies": {
+    "ffmpeg-static": "5.3.0",
+    "puppeteer": "25.18.1"
+  }
+}

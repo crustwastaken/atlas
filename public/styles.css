@@ -236,6 +236,30 @@ body[data-nav] .maplibregl-ctrl-top-right { display: none !important; }
   display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 18px;
   background: #0b57d0; color: #fff; box-shadow: var(--shadow);
 }
+/* Lane strip and "Then" chip under the banner */
+.nav-extras { position: fixed; z-index: 9; top: calc(12px + env(safe-area-inset-top) + var(--banner-h, 92px)); left: 12px; right: 12px;
+  max-width: 560px; display: flex; gap: 8px; align-items: flex-start; pointer-events: none; }
+body:not([data-nav]) .nav-extras { display: none; }
+.nav-lanes { display: flex; gap: 3px; padding: 6px 8px; border-radius: 12px; background: #083f99; box-shadow: var(--shadow); }
+.nav-lanes .lane { width: 34px; height: 38px; display: grid; place-items: center; border-radius: 6px; color: rgba(255, 255, 255, .35); }
+.nav-lanes .lane + .lane { border-left: 2px dashed rgba(255, 255, 255, .25); border-radius: 0; }
+.nav-lanes .lane.on { color: #fff; }
+.nav-lanes .lane svg { width: 28px; height: 28px; }
+.nav-then { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 12px; background: #083f99; color: #fff;
+  font: 700 15px/1 system-ui, sans-serif; box-shadow: var(--shadow); }
+.nav-then svg { width: 22px; height: 22px; }
+.nav-then .rb-icon svg { width: 22px; height: 22px; }
+.rb-icon { position: relative; display: inline-grid; place-items: center; }
+.rb-icon b { position: absolute; right: -4px; bottom: -4px; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px;
+  background: #fff; color: #0b57d0; font: 800 11px/16px system-ui, sans-serif; text-align: center; }
+.step-icon .rb-icon b { background: var(--accent); color: #fff; }
+/* Current speed */
+.nav-speed { position: fixed; z-index: 9; left: 12px; bottom: calc(150px + env(safe-area-inset-bottom)); width: 56px; height: 56px;
+  border-radius: 50%; display: grid; place-content: center; text-align: center; background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow); line-height: 1; }
+.nav-speed strong { font: 800 20px/1 system-ui, sans-serif; }
+.nav-speed span { font: 600 10px/1.2 system-ui, sans-serif; color: var(--muted); }
+@media (min-width: 768px) { .nav-speed { bottom: 96px; left: 452px; } }
 .nav-arrow { width: 48px; height: 48px; display: grid; place-items: center; flex: none; }
 .nav-arrow svg { width: 44px; height: 44px; }
 .nav-instruction { min-width: 0; }

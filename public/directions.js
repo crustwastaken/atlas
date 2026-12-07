@@ -109,20 +109,72 @@ function fmtClock(date) {
   return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-// Valhalla maneuver type -> arrow rotation in degrees (null = special icon).
-const TURN_ANGLE = {
-  9: 45, 18: 45, 20: 45, 23: 45, 37: 45,
-  10: 90, 11: 135, 12: 180, 13: 180, 14: -135, 15: -90,
-  16: -45, 19: -45, 21: -45, 24: -45, 38: -45,
-};
-function maneuverIcon(type) {
-  if (type === 4 || type === 5 || type === 6) return icon('flag');
-  if (type === 26 || type === 27) return icon('roundabout');
+// Icon for a maneuver: an arrow at the turn angle, a flag on arrival, or a roundabout with its exit.
+function maneuverIcon(m) {
+  const spec = (m && m.icon) || { kind: 'arrow', angle: 0 };
+  if (spec.kind === 'flag') return icon('flag');
+  if (spec.kind === 'roundabout') {
+    const wrap = el('span', { class: 'rb-icon' }, icon('roundabout'));
+    if (spec.exit) wrap.append(el('b', null, String(spec.exit)));
+    return wrap;
+  }
   const svg = icon('arrow');
-  const angle = TURN_ANGLE[type] || 0;
-  if (angle) svg.style.transform = `rotate(${angle}deg)`;
+  if (spec.angle) svg.style.transform = `rotate(${spec.angle}deg)`;
   return svg;
 }
+
+// One lane of the lane strip: an arrow for the direction it's used for (or its first direction).
+const LANE_ANGLES = { straight: 0, 'slight right': 45, right: 90, 'sharp right': 135, uturn: 180,
+  'sharp left': -135, left: -90, 'slight left': -45, none: 0 };
+function laneIcon(lane) {
+  const dir = lane.use || lane.dirs[0] || 'straight';
+  const svg = icon('arrow');
+  const angle = LANE_ANGLES[dir] || 0;
+  if (angle) svg.style.transform = `rotate(${angle}deg)`;
+  return el('span', { class: `lane${lane.active ? ' on' : ''}`, title: lane.dirs.join(' / ') }, svg);
+}
+
+// ---------- English street names from the map's own data ----------
+// The routing service only has the main OpenStreetMap name, which in the UAE is Arabic. The map
+// tiles already loaded carry name:en, so known names in instructions are swapped for English
+// (nothing extra is downloaded or sent). Arabic phones keep the Arabic names.
+const streetNames = (() => {
+  const wanted = !/^ar/i.test(navigator.language || '');
+  const arabic = /[؀-ۿ]/;
+  const dict = new Map();
+  let keys = [];
+  let last = 0;
+  function harvest() {
+    if (!wanted || !map || Date.now() - last < 2000) return;
+    last = Date.now();
+    const sources = map.getStyle().sources;
+    const src = Object.keys(sources).find((s) => sources[s].type === 'vector');
+    if (!src) return;
+    let added = false;
+    for (const f of map.querySourceFeatures(src, { sourceLayer: 'transportation_name' })) {
+      const p = f.properties;
+      const en = p['name:en'] || p['name:latin'];
+      if (p.name && en && arabic.test(p.name) && !arabic.test(en) && !dict.has(p.name)) { dict.set(p.name, en); added = true; }
+    }
+    if (added) keys = [...dict.keys()].sort((a, b) => b.length - a.length); // longest first
+  }
+  function tr(text) {
+    if (!wanted || !text || !arabic.test(text)) return text;
+    let out = text;
+    for (const k of keys) if (out.includes(k)) out = out.split(k).join(dict.get(k));
+    // Signs often list both scripts ("Sharjah/الشارقة", "Sharjah, الشارقة"): keep the Latin ones.
+    out = out.replace(/[^.,]*\/[^.,]*/g, (seg) => {
+      const parts = seg.split('/');
+      const latin = parts.filter((x) => !arabic.test(x));
+      return latin.length && latin.length < parts.length ? latin.join('/') : seg;
+    });
+    out = out.replace(/,\s*[؀-ۿ][؀-ۿ\s\d-]*(?=[.,]|$)/g, '');
+    return out;
+  }
+  if (map) map.on('idle', harvest);
+  return { harvest, tr };
+})();
+const tr = (text) => streetNames.tr(text);
 
 // ---------- geometry ----------
 const R = 6371008.8;
@@ -429,8 +481,8 @@ function renderDirections() {
 
   const steps = route && dir.stepsOpen ? el('ol', { class: 'steps' },
     route.maneuvers.map((m) => el('li', null,
-      el('span', { class: 'step-icon' }, maneuverIcon(m.type)),
-      el('span', { class: 'step-text' }, m.text, m.distance ? el('small', null, fmtDistance(m.distance)) : null)))) : null;
+      el('span', { class: 'step-icon' }, maneuverIcon(m)),
+      el('span', { class: 'step-text' }, tr(m.text), m.distance ? el('small', null, fmtDistance(m.distance)) : null)))) : null;
 
   dir.body.replaceChildren(...[
     endpoints, modes, tripOptions,
@@ -456,6 +508,7 @@ const nav = {
     banner: $('#nav-banner'), arrow: $('#nav-arrow'), dist: $('#nav-dist'), text: $('#nav-text'),
     bar: $('#nav-bar'), eta: $('#nav-eta'), remaining: $('#nav-remaining'),
     mute: $('#nav-mute'), end: $('#nav-end'), recenter: $('#nav-recenter'),
+    lanes: $('#nav-lanes'), then: $('#nav-then'), speed: $('#nav-speed'),
   },
 };
 
@@ -528,6 +581,9 @@ function stopNavigation() {
   device.allowSleep();
   delete document.body.dataset.nav;
   nav.ui.banner.hidden = true;
+  nav.ui.lanes.hidden = true;
+  nav.ui.then.hidden = true;
+  nav.ui.speed.hidden = true;
   nav.ui.bar.hidden = true;
   nav.ui.recenter.hidden = true;
   map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
@@ -581,6 +637,7 @@ function onFix(pos) {
   if (onRoute) nav.segIndex = Math.max(nav.segIndex, snap.index);
 
   const heading = stableHeading(pos, p, acc, onRoute ? snap : null);
+  showSpeed(pos.coords.speed);
   const shown = onRoute ? snap.point : p;
   if (onRoute) { nav.progress = { index: snap.index, point: snap.point }; drawRoutes(); }
   drawPuck(shown, heading);
@@ -617,13 +674,15 @@ function onFix(pos) {
     nav.arrived = true;
     const last = route.maneuvers[route.maneuvers.length - 1];
     showInstruction(last, 0);
+    nav.ui.lanes.hidden = true;
+    nav.ui.then.hidden = true;
     nav.ui.dist.textContent = 'Arrived';
     speak(last.pre || 'You have arrived.');
     updateSummary(0, 0);
     return;
   }
 
-  showInstruction(next, toNext);
+  showInstruction(next, toNext, route.maneuvers[route.maneuvers.indexOf(next) + 1]);
   updateSummary(remaining, timeLeft);
 
   // Voice prompts: an early alert, then the full instruction just before the turn.
@@ -667,10 +726,36 @@ async function reroute(p, heading) {
   }
 }
 
-function showInstruction(m, distance) {
-  nav.ui.arrow.replaceChildren(maneuverIcon(m.type));
+// Banner for maneuver m at `distance` metres; `after` is the maneuver following it.
+function showInstruction(m, distance, after) {
+  nav.ui.arrow.replaceChildren(maneuverIcon(m));
   nav.ui.dist.textContent = distance === null || distance === undefined ? '' : fmtDistance(distance);
-  nav.ui.text.textContent = m.text;
+  nav.ui.text.textContent = tr(m.text);
+  // The lane strip and "Then" chip sit just under the banner, whose height depends on the text.
+  document.documentElement.style.setProperty('--banner-h', `${nav.ui.banner.offsetHeight + 8}px`);
+
+  // Lane strip: shown on approach (1 km driving, 300 m otherwise) where OpenStreetMap has lane
+  // data with at least one recommended lane.
+  const near = distance !== null && distance !== undefined && distance <= (prefs.mode === 'drive' ? 1000 : 300);
+  const lanes = near && m.lanes && m.lanes.some((l) => l.active) ? m.lanes : null;
+  nav.ui.lanes.hidden = !lanes;
+  if (lanes) nav.ui.lanes.replaceChildren(...lanes.map(laneIcon));
+
+  // "Then": the turn after this one, when it comes soon after (Google/Waze style).
+  const gap = after && nav.cum.length ? nav.cum[Math.min(after.begin, nav.cum.length - 1)] - nav.cum[Math.min(m.begin, nav.cum.length - 1)] : Infinity;
+  const showThen = after && after !== m && gap <= (prefs.mode === 'drive' ? 300 : 80);
+  nav.ui.then.hidden = !showThen;
+  if (showThen) nav.ui.then.replaceChildren(el('span', null, 'Then'), maneuverIcon(after));
+}
+
+// Current speed bubble (from GPS; hidden when the phone doesn't report speed).
+function showSpeed(speed) {
+  const ok = Number.isFinite(speed) && speed >= 0;
+  nav.ui.speed.hidden = !ok;
+  if (!ok) return;
+  const mph = prefs.units === 'mi';
+  nav.ui.speed.querySelector('strong').textContent = String(Math.round(speed * (mph ? 2.23694 : 3.6)));
+  nav.ui.speed.querySelector('span').textContent = mph ? 'mph' : 'km/h';
 }
 // Route option detail line: "3.7 km · Arrive 4:49 PM · Best route".
 function routeMeta(r, i) {
@@ -724,7 +809,7 @@ function drawPuck(lngLat, heading) {
 // ---------- voice (on-device speech) ----------
 function speak(text) {
   if (!prefs.voice || !text) return;
-  device.speak(text, NAV_LANG);
+  device.speak(tr(text), NAV_LANG); // English street names where the map has them
 }
 function renderMute() {
   nav.ui.mute.replaceChildren(icon(prefs.voice ? 'volume' : 'volumeOff'));

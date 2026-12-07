@@ -257,6 +257,8 @@
       costing: COSTING[mode],
       alternates: heading === null ? 2 : 0, // no alternatives needed when rerouting mid-trip
       directions_options: { units: miles ? 'miles' : 'kilometers', language: lang },
+      // OSRM-style output: adds lane guidance, banner text and timed voice announcements.
+      format: 'osrm', banner_instructions: true, voice_instructions: true,
     };
     // Driving only: leave out toll roads, motorways or ferries. Valhalla's exclude_* options do this
     // properly; use_highways=0 alone still used motorways in testing. If there's no way round, it
@@ -289,32 +291,80 @@
     return coords;
   }
 
-  function toRoute(trip, factor) {
-    var leg = trip.legs[0];
+  // Valhalla's OSRM-style output (format: 'osrm'): per step it has the maneuver, street name,
+  // geometry, voice announcements, banner text and lane guidance. Distances are in metres.
+  var TURN_ANGLES = { straight: 0, 'slight right': 45, right: 90, 'sharp right': 135, uturn: 180,
+    'sharp left': -135, left: -90, 'slight left': -45 };
+
+  // What to draw for a maneuver: an arrow at an angle, a roundabout with its exit, or a flag.
+  function maneuverIconSpec(type, modifier, exit) {
+    if (type === 'arrive') return { kind: 'flag' };
+    if (/roundabout|rotary/.test(type) && type.indexOf('exit') !== 0) {
+      return { kind: 'roundabout', exit: exit || null, angle: TURN_ANGLES[modifier] || 0 };
+    }
+    return { kind: 'arrow', angle: TURN_ANGLES[modifier] || 0 };
+  }
+
+  // Banner "sub" lane components -> [{ dirs: ['left', 'straight'], active: true, use: 'left' }]
+  function lanesFrom(step) {
+    var banners = (step && step.bannerInstructions) || [];
+    for (var i = banners.length - 1; i >= 0; i--) {
+      var sub = banners[i].sub;
+      var lanes = sub && (sub.components || []).filter(function (c) { return c.type === 'lane'; });
+      if (lanes && lanes.length) {
+        return lanes.map(function (c) {
+          return { dirs: c.directions || [], active: !!c.active, use: c.active_direction || null };
+        });
+      }
+    }
+    return null;
+  }
+
+  function toRoute(r) {
+    var steps = r.legs[0].steps;
+    var coords = [];
+    var flags = { toll: false, ferry: false, highway: false };
+    var maneuvers = steps.map(function (s, j) {
+      var pts = decodePolyline6(s.geometry || '');
+      var begin = coords.length ? coords.length - 1 : 0;
+      for (var k = coords.length ? 1 : 0; k < pts.length; k++) coords.push(pts[k]);
+      (s.intersections || []).forEach(function (x) {
+        (x.classes || []).forEach(function (c) {
+          if (c === 'toll') flags.toll = true;
+          if (c === 'ferry') flags.ferry = true;
+          if (c === 'motorway') flags.highway = true;
+        });
+      });
+      // Announcements for this maneuver are attached to the step before it.
+      var before = j > 0 ? steps[j - 1] : s;
+      var voice = (before.voiceInstructions || []).slice().sort(function (a, b) { return a.distanceAlongGeometry - b.distanceAlongGeometry; });
+      var m = s.maneuver;
+      return {
+        icon: maneuverIconSpec(m.type, m.modifier, m.exit),
+        kind: m.type,
+        modifier: m.modifier || null,
+        exit: m.exit || null,
+        name: s.name || null,
+        ref: s.ref || null,
+        text: m.instruction || '',
+        alert: j > 0 ? (m.instruction || null) : null,
+        pre: (j > 0 && voice.length ? voice[0].announcement : null) || m.instruction || '',
+        lanes: j > 0 ? lanesFrom(before) : null,
+        distance: Math.round(s.distance || 0),
+        duration: Math.round(s.duration || 0),
+        begin: begin,
+        end: Math.max(begin, coords.length - 1),
+      };
+    });
     return {
-      distance: Math.round(trip.summary.length * factor),
-      duration: Math.round(trip.summary.time),
-      toll: !!trip.summary.has_toll, ferry: !!trip.summary.has_ferry, highway: !!trip.summary.has_highway,
-      coords: decodePolyline6(leg.shape),
-      maneuvers: leg.maneuvers.map(function (m) {
-        return {
-          type: m.type,
-          text: m.instruction,
-          alert: m.verbal_transition_alert_instruction || null,
-          pre: m.verbal_pre_transition_instruction || m.instruction,
-          distance: Math.round(m.length * factor),
-          duration: Math.round(m.time),
-          begin: m.begin_shape_index,
-          end: m.end_shape_index,
-        };
-      }),
+      distance: Math.round(r.distance), duration: Math.round(r.duration),
+      toll: flags.toll, ferry: flags.ferry, highway: flags.highway,
+      coords: coords, maneuvers: maneuvers,
     };
   }
 
   function normalizeRoute(data, miles) {
-    var factor = miles ? 1609.344 : 1000;
-    var trips = [data.trip].concat((data.alternates || []).map(function (a) { return a.trip; })).filter(Boolean);
-    return { units: miles ? 'mi' : 'km', routes: trips.map(function (t) { return toRoute(t, factor); }) };
+    return { units: miles ? 'mi' : 'km', routes: ((data && data.routes) || []).map(toRoute) };
   }
 
   // Map an upstream HTTP status to the status Atlas reports.
